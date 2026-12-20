@@ -4,51 +4,49 @@ on:
   release:
     types: [published]
 
-permissions:
-  contents: write
+# The tap is another repository, so this workflow's own token needs no access
+permissions: {}
 
 jobs:
   update-homebrew:
     runs-on: ubuntu-latest
+    env:
+      # Scripts read the tag from here. Written into a script with ${{ }}, a tag
+      # such as v1$(command) would run as code.
+      TAG: ${{ github.event.release.tag_name }}
     steps:
+      - name: Check the tag
+        run: |
+          if [[ ! "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::The release tag is not a version number"
+            exit 1
+          fi
+
       - name: Checkout Homebrew tap
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: pirateape/homebrew-tap
+          # Also used by git push below
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           path: homebrew-tap
 
-      - name: Get release assets
-        id: get_assets
-        run: |
-          # Download the source tarball
-          curl -sL "https://github.com/pirateape/ape-guard/archive/refs/tags/${{ github.ref_name }}.tar.gz" -o source.tar.gz
-          SHA=$(shasum -a 256 source.tar.gz | cut -d' ' -f1)
-          echo "sha256=$SHA" >> $GITHUB_OUTPUT
-
       - name: Update formula
+        working-directory: homebrew-tap
         run: |
-          cd homebrew-tap
-          # Update version, URL and SHA256 in the formula
-          sed -i "s/version \".*\"/version \"${{ github.ref_name }}\"/" Formula/apeguard.rb
-          sed -i "s|url \".*\"|url \"https://github.com/pirateape/ape-guard/archive/refs/tags/${{ github.ref_name }}.tar.gz\"|" Formula/apeguard.rb
-          sed -i "s/sha256 \".*\"/sha256 \"${{ steps.get_assets.outputs.sha256 }}\"/" Formula/apeguard.rb
-
-          # Also update Checkov and Syft dependencies if they're in the formula
-          if grep -q "checkov" Formula/apeguard.rb; then
-            echo "Checkov dependency already present"
-          else
-            echo "Adding Checkov and Syft dependencies"
-            # This would be more complex - better to have them already in the formula
-          fi
+          url="https://github.com/pirateape/ape-guard/archive/refs/tags/$TAG.tar.gz"
+          curl -fsSL "$url" -o "$RUNNER_TEMP/source.tar.gz"
+          sha=$(shasum -a 256 "$RUNNER_TEMP/source.tar.gz" | cut -d' ' -f1)
+          sed -i \
+            -e "s/version \".*\"/version \"$TAG\"/" \
+            -e "s|url \".*\"|url \"$url\"|" \
+            -e "s/sha256 \".*\"/sha256 \"$sha\"/" \
+            Formula/apeguard.rb
 
       - name: Commit and push changes
+        working-directory: homebrew-tap
         run: |
-          cd homebrew-tap
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add Formula/apeguard.rb
-          git commit -m "Update apeguard to ${{ github.ref_name }}"
-          # Use the token in the remote URL for authentication
-          git remote set-url origin https://x-access-token:${{ secrets.HOMEBREW_TAP_TOKEN }}@github.com/pirateape/homebrew-tap.git
+          git commit -m "Update apeguard to $TAG"
           git push origin main

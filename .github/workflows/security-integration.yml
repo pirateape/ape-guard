@@ -101,13 +101,13 @@ jobs:
             --output-dir .apeguard/reports-l8-l12
       - name: Upload SARIF results
         if: always()
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: .apeguard/reports-l1-l7/apeguard-report.sarif
           category: apeguard-layers-1-7
       - name: Upload TLS SARIF results
         if: always()
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: .apeguard/reports-l8-l12/apeguard-report.sarif
           category: apeguard-layers-8-12
