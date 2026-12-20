@@ -56,6 +56,8 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y \
             openssl libssl-dev pkg-config
+      - name: Install uv (Python package manager)
+        uses: astral-sh/setup-uv@v5
       # Same versions as in the Dockerfile. Checkov and Syft are not installed,
       # so the report lists them as not run.
       - name: Install scanners
@@ -78,7 +80,8 @@ jobs:
           install_release aquasecurity/trivy "$TRIVY_VERSION" \
             "trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
             "trivy_${TRIVY_VERSION}_checksums.txt" trivy
-          pipx install "semgrep==${SEMGREP_VERSION}"
+          # This Semgrep version doesn't start on Python 3.14
+          uv tool install --python 3.12 "semgrep==${SEMGREP_VERSION}"
           gitleaks version && trivy --version && semgrep --version
       - name: Build ApeGuard
         run: cargo build --release
