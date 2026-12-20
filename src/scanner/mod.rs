@@ -109,7 +109,8 @@ pub async fn run_command_with_timeout(
 ///
 /// Some scanners (Semgrep, Trivy) emit findings to stdout and exit with code 1
 /// when issues are found. We still want to capture that output rather than
-/// treating it as a failed execution.
+/// treating it as a failed execution. A non-zero exit without any output is a
+/// failure: the scanner reported nothing because it didn't work.
 pub async fn run_command_with_timeout_lenient(
     binary: &str,
     args: &[&str],
@@ -124,6 +125,10 @@ pub async fn run_command_with_timeout_lenient(
 
     let timeout_dur = Duration::from_secs(timeout_secs);
     match tokio::time::timeout(timeout_dur, cmd).await {
+        Ok(Ok(output)) if !output.status.success() && is_empty_output(&output.stdout) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            Err(ScannerError::ExecutionFailed(stderr.trim().to_string()))
+        }
         Ok(Ok(output)) => Ok(output.stdout),
         Ok(Err(e)) => Err(ScannerError::Io(e)),
         Err(_) => Err(ScannerError::Timeout(timeout_secs)),
@@ -163,7 +168,11 @@ pub trait Scanner: Send + Sync {
 
         let version = self.version().await.ok();
         let raw = self.scan_raw(path).await?;
-        let findings = self.parse_output(&raw)?;
+        let findings: Vec<CanonicalFinding> = self
+            .parse_output(&raw)?
+            .into_iter()
+            .map(CanonicalFinding::without_secret_text)
+            .collect();
 
         Ok(ScannerResult::Complete {
             name: self.name().to_string(),
@@ -194,6 +203,20 @@ pub enum ScannerResult {
         name: &'static str,
         error: String,
     },
+}
+
+/// Why a scanner didn't complete, or `None` when it did. Leaves out the
+/// scanner's own messages, because they can quote the scanned files.
+pub fn not_run_reason(result: &Result<ScannerResult, ScannerError>) -> Option<&'static str> {
+    match result {
+        Ok(ScannerResult::Complete { .. }) => None,
+        Ok(ScannerResult::NotInstalled { .. }) | Err(ScannerError::NotFound(_)) => {
+            Some("not installed")
+        }
+        Err(ScannerError::Timeout(_)) => Some("timed out"),
+        Err(ScannerError::ParseFailed(_)) => Some("output could not be read"),
+        Ok(ScannerResult::Error { .. }) | Err(_) => Some("failed"),
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

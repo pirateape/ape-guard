@@ -76,6 +76,7 @@ impl ContainerScanner {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct TrivyReport {
+            #[serde(default)] // left out when there was nothing to check
             results: Vec<TrivyResult>,
         }
 

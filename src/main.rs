@@ -160,6 +160,7 @@ async fn main() -> anyhow::Result<()> {
                     completed_at: &now,
                     total_findings: scan_output.findings.len() as u32,
                     scanners_used: &scan_output.scanners_used,
+                    scanners_not_run: &scan_output.scanners_not_run,
                     findings: &scan_output.findings,
                     store_findings: cfg.cache.store_findings,
                 }) {
@@ -168,6 +169,24 @@ async fn main() -> anyhow::Result<()> {
             }
             if scan_output.fail_threshold_reached {
                 std::process::exit(1);
+            }
+            // Nothing was scanned, or CI relies on a check that didn't run: don't
+            // let it pass as a clean result.
+            let nothing_ran = scan_output.scanners_used.is_empty();
+            let gates = !matches!(effective_fail_on, cli::FailOnThreshold::Never);
+            if nothing_ran || (gates && scan_output.has_unchecked_area) {
+                eprintln!(
+                    "Error: {}. Run `apeguard version` to see which scanners are installed.",
+                    if nothing_ran {
+                        "no scanner ran, so nothing was checked"
+                    } else {
+                        "some requested checks didn't run, so the scan is incomplete"
+                    }
+                );
+                for s in &scan_output.scanners_not_run {
+                    eprintln!("  {}: {}", s.name, s.reason);
+                }
+                std::process::exit(EXIT_INCOMPLETE);
             }
         }
         cli::Command::Report {
@@ -215,6 +234,9 @@ async fn main() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+/// Exit code when requested checks didn't run (1 means findings over `--fail-on`)
+const EXIT_INCOMPLETE: i32 = 2;
 
 /// Regenerate reports from cached scan
 async fn run_report(
@@ -308,12 +330,9 @@ async fn run_report(
         duration_seconds: 0.0, // Unknown from cache
         total_findings: findings.len() as u32,
         findings_by_severity: by_sev,
-        scanners_used: scan_record
-            .scanners_used
-            .split(',')
-            .map(|s| s.to_string())
-            .collect(),
-        zt_scorecard: Some(zt_scorecard.clone()),
+        scanners_used: scan_record.completed_scanners(),
+        scanners_not_run: scan_record.scanners_not_run.clone().unwrap_or_default(),
+        zt_scorecard: scan_record.can_be_scored().then(|| zt_scorecard.clone()),
         attack_chains,
     };
 

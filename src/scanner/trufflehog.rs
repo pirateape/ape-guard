@@ -179,8 +179,6 @@ fn parse_trufflehog_line(line: &str) -> Result<Option<CanonicalFinding>, Scanner
         #[serde(default)]
         RawV2: String,
         #[serde(default)]
-        Redacted: String,
-        #[serde(default)]
         SourceType: i32,
         #[serde(default)]
         SourceName: String,
@@ -270,19 +268,6 @@ fn parse_trufflehog_line(line: &str) -> Result<Option<CanonicalFinding>, Scanner
         }
     }
 
-    // Build evidence string
-    let evidence = if !result.RawV2.is_empty() {
-        if result.RawV2.len() > 100 {
-            format!("Secret (truncated): {}...", &result.RawV2[..100])
-        } else {
-            format!("Secret: {}", result.RawV2)
-        }
-    } else if !result.Redacted.is_empty() {
-        format!("Redacted: {}", result.Redacted)
-    } else {
-        "Verified secret detected".to_string()
-    };
-
     // Build remediation
     let remediation = if result.Verified {
         format!(
@@ -329,7 +314,7 @@ fn parse_trufflehog_line(line: &str) -> Result<Option<CanonicalFinding>, Scanner
             column: None,
             commit,
             author,
-            snippet: Some(result.Raw.chars().take(80).collect()),
+            snippet: None, // would hold the secret
         },
         cwe: Some(cwe),
         cvss: Some(if result.Verified { 8.0 } else { 6.5 }),
@@ -339,7 +324,7 @@ fn parse_trufflehog_line(line: &str) -> Result<Option<CanonicalFinding>, Scanner
         } else {
             "15 minutes".to_string()
         }),
-        evidence: Some(evidence),
+        evidence: None, // would hold the secret
         tags,
         zt_pillars: vec!["identity".to_string(), "devices".to_string()],
         cross_refs: vec![],
@@ -646,5 +631,17 @@ mod tests {
     fn test_install_hint() {
         let scanner = Trufflehog::new();
         assert!(scanner.install_hint().contains("trufflehog"));
+    }
+
+    #[test]
+    fn findings_never_hold_the_secret() {
+        let line = r#"{"SourceMetadata":{"Data":{"Filesystem":{"file":"a.env","line":3}}},"DetectorName":"Slack","Raw":"made-up-value","RawV2":"made-up-value-2","Redacted":"made-up-v***"}"#;
+        let findings = Trufflehog::new()
+            .parse_output(line.as_bytes())
+            .expect("trufflehog test: parse_output should succeed");
+        assert_eq!(findings.len(), 1);
+        let text = serde_json::to_string(&findings).expect("trufflehog test: to JSON");
+        assert!(!text.contains("made-up"), "{text}");
+        assert!(text.contains("a.env"));
     }
 }
