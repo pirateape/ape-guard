@@ -612,4 +612,27 @@ echo "[]" >"$out"
             }
         }
     }
+
+    /// GitHub rejects a SARIF report with null in it
+    #[test]
+    fn sarif_with_findings_is_valid_for_github() {
+        fn has_null(value: &serde_json::Value) -> bool {
+            match value {
+                serde_json::Value::Null => true,
+                serde_json::Value::Array(items) => items.iter().any(has_null),
+                serde_json::Value::Object(fields) => fields.values().any(has_null),
+                _ => false,
+            }
+        }
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_ONE)]);
+        machine.scan("1", &[]).success();
+        let sarif = std::fs::read_to_string(machine.path("out/apeguard-report.sarif")).unwrap();
+        let sarif: serde_json::Value = serde_json::from_str(&sarif).unwrap();
+        let run = &sarif["runs"][0];
+        // Property bags may hold anything
+        assert!(!has_null(&run["tool"]["driver"]["rules"]));
+        let result = &run["results"][0];
+        assert!(!has_null(&result["locations"]));
+        assert_eq!(result["ruleId"], run["tool"]["driver"]["rules"][0]["id"]);
+    }
 }

@@ -19,6 +19,8 @@ All notable changes to ApeGuard are documented here.
 - Semgrep and Trivy counted as completed when they failed without any output
 - Secrets found by Trivy were dropped, because its output could not be read
 - Trivy counted as failed for projects without anything to check
+- GitHub rejected every SARIF report with findings, because empty fields were written as `null`
+- Rule ids in SARIF results didn't match the list of rules
 
 ## [0.5.3] — 2026-10-26
 

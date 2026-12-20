@@ -568,6 +568,7 @@ pub fn generate_sarif_report(
     std::fs::create_dir_all(output_dir)?;
 
     // Build SARIF 2.1.0 compliant structure
+    // Empty fields must be left out: the schema doesn't allow null.
     // Reference: https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html
     #[derive(serde::Serialize)]
     struct SarifReport {
@@ -602,13 +603,17 @@ pub fn generate_sarif_report(
     #[derive(serde::Serialize)]
     struct SarifRule {
         id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         #[serde(rename = "shortDescription")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         short_description: Option<SarifMessage>,
         #[serde(rename = "fullDescription")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         full_description: Option<SarifMessage>,
         #[serde(rename = "defaultConfiguration")]
         default_configuration: SarifDefaultConfig,
+        #[serde(skip_serializing_if = "Option::is_none")]
         properties: Option<serde_json::Value>,
     }
 
@@ -631,6 +636,7 @@ pub fn generate_sarif_report(
         level: String,
         message: SarifMessage,
         locations: Vec<SarifLocation>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         properties: Option<serde_json::Value>,
     }
 
@@ -644,6 +650,7 @@ pub fn generate_sarif_report(
     struct SarifPhysicalLocation {
         #[serde(rename = "artifactLocation")]
         artifact_location: SarifArtifactLocation,
+        #[serde(skip_serializing_if = "Option::is_none")]
         region: Option<SarifRegion>,
     }
 
@@ -709,7 +716,9 @@ pub fn generate_sarif_report(
                 crate::find::Severity::Low | crate::find::Severity::Info => "note",
             };
             SarifResult {
-                rule_id: f.rule_id.clone(),
+                rule_id: rules
+                    .get(rule_index)
+                    .map_or_else(|| f.rule_id.clone(), |rule| rule.id.clone()),
                 rule_index,
                 level: level.to_string(),
                 message: SarifMessage {
@@ -720,7 +729,7 @@ pub fn generate_sarif_report(
                         artifact_location: SarifArtifactLocation {
                             uri: f.location.file.to_string_lossy().to_string(),
                         },
-                        region: f.location.line.map(|l| SarifRegion {
+                        region: f.location.line.filter(|l| *l > 0).map(|l| SarifRegion {
                             start_line: l as usize,
                         }),
                     },
