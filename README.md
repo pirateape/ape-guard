@@ -308,7 +308,7 @@ For **engineering managers**. Prioritized remediation plan organized by time hor
 
 ## Configuration
 
-ApeGuard reads from `.apeguard.yaml` in the target directory (generated via `apeguard init`):
+`apeguard init` creates `.apeguard.yaml`. Use it with `--config .apeguard.yaml`, or save it as `~/.apeguard.yaml` to use it for every scan. For security, ApeGuard doesn't load it from the scanned folder by itself:
 
 ```yaml
 layers:

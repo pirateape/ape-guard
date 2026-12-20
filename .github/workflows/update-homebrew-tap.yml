@@ -1,8 +1,21 @@
 name: Update Homebrew Tap
 
 on:
-  release:
-    types: [published]
+  # Called by release.yml. A release made by a workflow doesn't start others.
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      HOMEBREW_TAP_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, such as v2.0.0
+        type: string
+        required: true
 
 # The tap is another repository, so this workflow's own token needs no access
 permissions: {}
@@ -13,7 +26,7 @@ jobs:
     env:
       # Scripts read the tag from here. Written into a script with ${{ }}, a tag
       # such as v1$(command) would run as code.
-      TAG: ${{ github.event.release.tag_name }}
+      TAG: ${{ inputs.tag }}
     steps:
       - name: Check the tag
         run: |
@@ -37,7 +50,7 @@ jobs:
           curl -fsSL "$url" -o "$RUNNER_TEMP/source.tar.gz"
           sha=$(shasum -a 256 "$RUNNER_TEMP/source.tar.gz" | cut -d' ' -f1)
           sed -i \
-            -e "s/version \".*\"/version \"$TAG\"/" \
+            -e "s/version \".*\"/version \"${TAG#v}\"/" \
             -e "s|url \".*\"|url \"$url\"|" \
             -e "s/sha256 \".*\"/sha256 \"$sha\"/" \
             Formula/apeguard.rb

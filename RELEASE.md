@@ -31,9 +31,12 @@ The release workflow triggers automatically on `v*` tags and:
 - Builds binaries for 4 platforms (linux x86_64, macOS x86_64, macOS arm64, windows x86_64)
 - Generates SHA256 checksums per binary
 - Attests build provenance (SLSA Level 1+)
-- Creates a GitHub release with auto-generated release notes
+- Creates a GitHub release with the version's section of `CHANGELOG.md` and the list of pull requests
+- Updates the Homebrew tap
 
-### 4. Update Homebrew Tap
+### 4. Homebrew Tap
+
+The release workflow does this. If it failed, run the "Update Homebrew Tap" workflow with the tag, or by hand:
 
 ```bash
 # Compute new SHA256
@@ -73,6 +76,8 @@ ApeGuard follows [Semantic Versioning](https://semver.org/):
 
 | Version | Date       | Highlights                                                                                                          |
 | ------- | ---------- | ------------------------------------------------------------------------------------------------------------------- |
+| 2.0.0   | 2026-12-20 | Incomplete scans are never reported as clean, no secrets in reports, config of the scanned folder is not loaded     |
+| 1.0.0   | 2026-11-15 | First stable release                                                                                                |
 | 0.5.3   | 2026-10-26 | UZTF v2.0 (12 pillars), MCP/policy/LLM security hardening, CI gates (DCO/coverage/deny/reproducible), dependency advisories cleared |
 | 0.3.1   | 2026-06-01 | Bug fixes (--no-color, Report --reports/--format, MCP binary paths), CODE_OF_CONDUCT, CONTRIBUTING, issue templates |
 | 0.3.0   | 2026-05-31 | Checkov (IaC) + Syft (SBOM) layers, all 7 layers now available, Gitleaks reliability fix, CI mode safety            |
