@@ -54,6 +54,15 @@ fn load_cached_findings() -> anyhow::Result<Option<(String, Vec<CanonicalFinding
     cache.get_latest_scan_findings()
 }
 
+/// Whether every check of a cached scan ran, so that it can have a score
+fn cached_scan_can_be_scored(scan_id: &str) -> anyhow::Result<bool> {
+    let cfg = load_effective_config()?;
+    let cache = ScanCache::open(&cfg.cache.path)?;
+    Ok(cache
+        .get_scan_record(Some(scan_id))?
+        .is_some_and(|record| record.can_be_scored()))
+}
+
 /// Maximum allowed size of a single JSON-RPC request line on stdio (1 MiB)
 const MAX_MCP_LINE_BYTES: usize = 1024 * 1024;
 
@@ -599,11 +608,19 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
     let target_path = validate_mcp_target_path(target)?;
     let mut all_findings: Vec<CanonicalFinding> = Vec::new();
     let mut scanners_used: Vec<String> = Vec::new();
+    let mut scanners_not_run: Vec<crate::find::ScannerNotRun> = Vec::new();
 
     for s in &scanners {
         let name = s.name();
-        scanners_used.push(name.to_string());
-        match s.scan(&target_path).await {
+        let result = s.scan(&target_path).await;
+        match crate::scanner::not_run_reason(&result) {
+            None => scanners_used.push(name.to_string()),
+            Some(reason) => scanners_not_run.push(crate::find::ScannerNotRun {
+                name: name.to_string(),
+                reason: reason.to_string(),
+            }),
+        }
+        match result {
             Ok(ScannerResult::Complete { findings, .. }) => {
                 all_findings.extend(findings);
             }
@@ -617,6 +634,14 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
                 tracing::warn!("{} failed: {}", name, e);
             }
         }
+    }
+
+    let complete = !crate::find::has_unchecked_area(&scanners_used, &scanners_not_run);
+    if !complete {
+        warnings.push(
+            "Some requested checks didn't run, so there is no score: see scanners_not_run."
+                .to_string(),
+        );
     }
 
     // Process findings
@@ -642,6 +667,7 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
             completed_at: &completed_at,
             total_findings: deduped.len() as u32,
             scanners_used: &scanners_used,
+            scanners_not_run: &scanners_not_run,
             findings: &deduped,
             store_findings: true,
         });
@@ -655,8 +681,10 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
         "warnings": warnings,
         "total_findings": deduped.len(),
         "scanners_used": scanners_used,
+        "scanners_not_run": scanners_not_run,
+        "complete": complete,
         "attack_chains": chains.len(),
-        "zt_score": scorecard.overall_score,
+        "zt_score": complete.then_some(scorecard.overall_score),
         "zt_max_score": scorecard.max_score,
         "findings": deduped.iter().map(|f| json!({
             "id": f.id,
@@ -730,7 +758,7 @@ async fn handle_findings_tool(args: &Value) -> anyhow::Result<Value> {
 /// Handle the scorecard tool.
 async fn handle_scorecard_tool() -> anyhow::Result<Value> {
     let cached = load_cached_findings()?;
-    let (_, findings) = match cached {
+    let (scan_id, findings) = match cached {
         Some(s) => s,
         None => {
             return Ok(json!({
@@ -739,6 +767,13 @@ async fn handle_scorecard_tool() -> anyhow::Result<Value> {
             }));
         }
     };
+
+    if !cached_scan_can_be_scored(&scan_id)? {
+        return Ok(json!({
+            "message": "The last scan has no score, because some requested checks didn't run.",
+            "hint": "Install the missing scanners (see `apeguard version`) and scan again."
+        }));
+    }
 
     let scorecard = crate::normalize::compute_zt_scorecard(&findings);
 
@@ -955,7 +990,10 @@ fn handle_resource_read(id: &Value, params: &Value) -> Value {
         }
         "apeguard://scorecard/latest" => {
             let text = if let Some((scan_id, findings)) = cached {
-                let scorecard = crate::normalize::compute_zt_scorecard(&findings);
+                // No score when some requested checks didn't run
+                let scorecard = cached_scan_can_be_scored(&scan_id)
+                    .unwrap_or(false)
+                    .then(|| crate::normalize::compute_zt_scorecard(&findings));
                 serde_json::to_string_pretty(&json!({
                     "scan_id": scan_id,
                     "scorecard": scorecard,

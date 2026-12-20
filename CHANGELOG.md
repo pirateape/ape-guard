@@ -2,6 +2,26 @@
 
 All notable changes to ApeGuard are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- **Exit code 2 when nothing was checked** — a scan in which no scanner ran used to end with exit code 0 and a perfect score. With `--fail-on` or `--ci`, a scan in which a requested check didn't run also exits with 2
+- The Zero Trust score is left out (`null` in JSON, "Not scored" in the other reports) when a requested check was done by no scanner. Gitleaks and TruffleHog count as alternatives for secrets, Nuclei and ZAP for websites
+- `scanners_used` lists only the scanners that completed. The others are in the new `scanners_not_run`, with the reason
+
+### Security
+
+- **Reports never hold secrets** — the fix for a Gitleaks finding quoted the first 20 characters, and the findings log and the cache held the whole match. Findings about secrets now keep their kind, file and line only, also when read from an older cache
+
+### Fixed
+
+- Semgrep and Trivy counted as completed when they failed without any output
+- Secrets found by Trivy were dropped, because its output could not be read
+- Trivy counted as failed for projects without anything to check
+- GitHub rejected every SARIF report with findings, because empty fields were written as `null`
+- Rule ids in SARIF results didn't match the list of rules
+
 ## [0.5.3] — 2026-10-26
 
 ### Added

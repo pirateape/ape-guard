@@ -1,7 +1,7 @@
 // ApeGuard Cache Module
 // SQLite-based cache for incremental scanning.
 // Stores file content hashes and their last scan result.
-use crate::find::CanonicalFinding;
+use crate::find::{has_unchecked_area, CanonicalFinding, ScannerNotRun};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -28,8 +28,10 @@ pub struct RecordScanInput<'a> {
     pub completed_at: &'a str,
     /// Total number of findings discovered
     pub total_findings: u32,
-    /// Names of scanners that were used
+    /// Names of the scanners that completed
     pub scanners_used: &'a [String],
+    /// Requested scanners that didn't complete
+    pub scanners_not_run: &'a [ScannerNotRun],
     /// All findings from the scan
     pub findings: &'a [CanonicalFinding],
     /// Store the full findings snapshot in the cache.
@@ -55,13 +57,22 @@ impl ScanCache {
                 completed_at TEXT,
                 total_findings INTEGER DEFAULT 0,
                 scanners_used TEXT,
-                findings_snapshot TEXT
+                findings_snapshot TEXT,
+                scanners_not_run TEXT
             );",
         )?;
 
         // Migration: add findings_snapshot column (harmless to ignore — only relevant for upgrades)
         if let Err(e) = conn.execute(
             "ALTER TABLE scan_history ADD COLUMN findings_snapshot TEXT",
+            [],
+        ) {
+            tracing::debug!("Migration skipped: {}", e);
+        }
+        // Migration: add scanners_not_run column. NULL marks scans by older
+        // versions, which didn't record whether every scanner ran.
+        if let Err(e) = conn.execute(
+            "ALTER TABLE scan_history ADD COLUMN scanners_not_run TEXT",
             [],
         ) {
             tracing::debug!("Migration skipped: {}", e);
@@ -100,7 +111,7 @@ impl ScanCache {
 
         match result {
             Some(json) => {
-                let findings: Vec<CanonicalFinding> = serde_json::from_str(&json)?;
+                let findings = parse_findings(&json)?;
                 Ok(Some(findings))
             }
             None => Ok(None),
@@ -140,7 +151,7 @@ impl ScanCache {
                         return Ok(None);
                     }
                 }
-                let findings: Vec<CanonicalFinding> = serde_json::from_str(&json)?;
+                let findings = parse_findings(&json)?;
                 Ok(Some((scan_id, findings)))
             }
             None => Ok(None),
@@ -160,10 +171,10 @@ impl ScanCache {
         }
 
         let sql = if scan_id.is_some() {
-            "SELECT scan_id, target, started_at, completed_at, total_findings, scanners_used
+            "SELECT scan_id, target, started_at, completed_at, total_findings, scanners_used, scanners_not_run
              FROM scan_history WHERE scan_id = ?1"
         } else {
-            "SELECT scan_id, target, started_at, completed_at, total_findings, scanners_used
+            "SELECT scan_id, target, started_at, completed_at, total_findings, scanners_used, scanners_not_run
              FROM scan_history ORDER BY started_at DESC LIMIT 1"
         };
 
@@ -178,6 +189,7 @@ impl ScanCache {
                     completed_at: row.get(3)?,
                     total_findings: row.get(4)?,
                     scanners_used: row.get(5)?,
+                    scanners_not_run: parse_not_run(row.get(6)?),
                 })
             })
             .ok()
@@ -190,6 +202,7 @@ impl ScanCache {
                     completed_at: row.get(3)?,
                     total_findings: row.get(4)?,
                     scanners_used: row.get(5)?,
+                    scanners_not_run: parse_not_run(row.get(6)?),
                 })
             })
             .ok()
@@ -325,8 +338,8 @@ impl ScanCache {
         };
 
         self.conn.execute(
-            "INSERT OR REPLACE INTO scan_history (scan_id, target, started_at, completed_at, total_findings, scanners_used, findings_snapshot)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT OR REPLACE INTO scan_history (scan_id, target, started_at, completed_at, total_findings, scanners_used, findings_snapshot, scanners_not_run)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 input.scan_id,
                 input.target,
@@ -334,7 +347,8 @@ impl ScanCache {
                 input.completed_at,
                 input.total_findings,
                 scanners,
-                findings_json
+                findings_json,
+                serde_json::to_string(input.scanners_not_run)?
             ],
         )?;
 
@@ -349,7 +363,7 @@ impl ScanCache {
         }
 
         let mut stmt = self.conn.prepare(
-            "SELECT scan_id, target, started_at, completed_at, total_findings, scanners_used
+            "SELECT scan_id, target, started_at, completed_at, total_findings, scanners_used, scanners_not_run
              FROM scan_history ORDER BY started_at DESC LIMIT ?1",
         )?;
 
@@ -362,6 +376,7 @@ impl ScanCache {
                     completed_at: row.get(3)?,
                     total_findings: row.get(4)?,
                     scanners_used: row.get(5)?,
+                    scanners_not_run: parse_not_run(row.get(6)?),
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -384,8 +399,43 @@ pub struct ScanRecord {
     pub completed_at: Option<String>,
     /// Total findings discovered
     pub total_findings: u32,
-    /// Comma-separated list of scanner names used
+    /// Comma-separated list of the scanners that completed
     pub scanners_used: String,
+    /// Requested scanners that didn't complete. `None` when the scan was
+    /// recorded by a version that didn't keep track of it.
+    pub scanners_not_run: Option<Vec<ScannerNotRun>>,
+}
+
+impl ScanRecord {
+    /// Names of the scanners that completed
+    pub fn completed_scanners(&self) -> Vec<String> {
+        self.scanners_used
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Whether every requested check is known to have run, so that the findings
+    /// can be turned into a score
+    pub fn can_be_scored(&self) -> bool {
+        self.scanners_not_run
+            .as_ref()
+            .is_some_and(|not_run| !has_unchecked_area(&self.completed_scanners(), not_run))
+    }
+}
+
+fn parse_not_run(json: Option<String>) -> Option<Vec<ScannerNotRun>> {
+    json.and_then(|json| serde_json::from_str(&json).ok())
+}
+
+/// Findings stored by older versions can still hold secrets
+fn parse_findings(json: &str) -> anyhow::Result<Vec<CanonicalFinding>> {
+    let findings: Vec<CanonicalFinding> = serde_json::from_str(json)?;
+    Ok(findings
+        .into_iter()
+        .map(CanonicalFinding::without_secret_text)
+        .collect())
 }
 
 /// Statistics about the scan cache
@@ -450,6 +500,7 @@ mod tests {
                 completed_at: completed,
                 total_findings: findings.len() as u32,
                 scanners_used: &["gitleaks".to_string()],
+                scanners_not_run: &[],
                 findings: &findings,
                 store_findings: true,
             })
@@ -484,6 +535,7 @@ mod tests {
                 completed_at: "2026-01-01T00:05:00Z",
                 total_findings: findings.len() as u32,
                 scanners_used: &["gitleaks".to_string()],
+                scanners_not_run: &[],
                 findings: &findings,
                 store_findings: true,
             })
@@ -501,6 +553,7 @@ mod tests {
                 completed_at: "2026-01-02T00:05:00Z",
                 total_findings: findings.len() as u32,
                 scanners_used: &["gitleaks".to_string()],
+                scanners_not_run: &[],
                 findings: &findings,
                 store_findings: false,
             })
@@ -579,6 +632,7 @@ mod tests {
                 completed_at: "2026-01-01T00:05:00Z",
                 total_findings: findings.len() as u32,
                 scanners_used: &["gitleaks".to_string()],
+                scanners_not_run: &[],
                 findings: &findings,
                 store_findings: true,
             })
@@ -601,6 +655,7 @@ mod tests {
                 completed_at: "2026-01-01T00:05:00Z",
                 total_findings: findings.len() as u32,
                 scanners_used: &["gitleaks".to_string()],
+                scanners_not_run: &[],
                 findings: &findings,
                 store_findings: true,
             })
@@ -627,6 +682,7 @@ mod tests {
                 completed_at: "2026-01-01T00:05:00Z",
                 total_findings: findings.len() as u32,
                 scanners_used: &["gitleaks".to_string(), "semgrep".to_string()],
+                scanners_not_run: &[],
                 findings: &findings,
                 store_findings: true,
             })
@@ -661,6 +717,7 @@ mod tests {
                     completed_at: &format!("2026-01-0{}T00:05:00Z", i + 1),
                     total_findings: findings.len() as u32,
                     scanners_used: &["gitleaks".to_string()],
+                    scanners_not_run: &[],
                     findings: &findings,
                     store_findings: true,
                 })
@@ -694,6 +751,7 @@ mod tests {
                     completed_at: &format!("2026-01-0{}T00:05:00Z", i + 1),
                     total_findings: findings.len() as u32,
                     scanners_used: &["gitleaks".to_string()],
+                    scanners_not_run: &[],
                     findings: &findings,
                     store_findings: true,
                 })
@@ -722,5 +780,35 @@ mod tests {
         let cache = ScanCache::open(tmp.path()).expect("cache test: failed to open cache");
 
         assert!(cache.get_latest_scan_findings().unwrap().is_none());
+    }
+
+    #[test]
+    fn old_snapshots_lose_their_secrets_and_their_score() {
+        let dir = tempfile::tempdir().expect("cache test: temp dir");
+        let cache = ScanCache::open(dir.path()).expect("cache test: open");
+        let mut finding = sample_finding();
+        finding.scanner = crate::find::ScannerType::Gitleaks;
+        finding.location.snippet = Some("key = made-up-value".to_string());
+        finding.evidence = Some("Match: made-up-value".to_string());
+        finding.remediation = Some("git log --all -p -S \"made-up-value\"".to_string());
+        let json = serde_json::to_string(&vec![finding]).expect("cache test: JSON");
+        // As an older version wrote it: without scanners_not_run
+        cache
+            .conn
+            .execute(
+                "INSERT INTO scan_history (scan_id, target, started_at, total_findings, scanners_used, findings_snapshot)
+                 VALUES ('old', '.', ?1, 1, 'gitleaks', ?2)",
+                params![chrono::Utc::now().to_rfc3339(), json],
+            )
+            .expect("cache test: insert");
+
+        let by_id = cache.get_scan_findings("old").unwrap().unwrap();
+        let (_, latest) = cache.get_latest_scan_findings().unwrap().unwrap();
+        for findings in [by_id, latest] {
+            let text = serde_json::to_string(&findings).unwrap();
+            assert!(!text.contains("made-up-value"), "{text}");
+        }
+        let record = cache.get_scan_record(Some("old")).unwrap().unwrap();
+        assert!(!record.can_be_scored());
     }
 }

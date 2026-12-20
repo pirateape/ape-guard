@@ -162,6 +162,16 @@ apeguard report
 | `--grade`      | Enable AI adversarial grading — verified findings get confidence boost (requires Ollama)                        |
 | `--no-cache`   | Force a full re-scan, ignoring cache                                                                            |
 
+### Exit codes
+
+| Code | Meaning                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------- |
+| `0`  | The scan ran. Findings don't change this without `--fail-on`                                                  |
+| `1`  | Findings at or above `--fail-on`, or an error                                                                 |
+| `2`  | No scanner ran, or a requested check didn't run while `--fail-on` or `--ci` is set.                         |
+
+A report without a Zero Trust score says "Not scored" and lists the scanners that didn't run.
+
 ---
 
 ## Architecture

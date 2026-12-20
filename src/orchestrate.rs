@@ -47,7 +47,12 @@ pub(crate) struct ScanOutput {
     pub started_at: String,
     pub duration_secs: f64,
     pub by_severity: FindingsBySeverity,
+    /// Scanners that completed
     pub scanners_used: Vec<String>,
+    /// Requested scanners that didn't complete
+    pub scanners_not_run: Vec<find::ScannerNotRun>,
+    /// A requested check was done by no scanner
+    pub has_unchecked_area: bool,
     pub attack_chains: Vec<AttackChain>,
     pub zt_scorecard: ZeroTrustScorecard,
     pub reachability_result: reachability::ReachabilityResult,
@@ -213,6 +218,7 @@ fn generate_summary_report(
     duration_secs: f64,
     by_severity: &FindingsBySeverity,
     scanners_used: &[String],
+    scanners_not_run: &[find::ScannerNotRun],
     attack_chains: &[AttackChain],
     zt_scorecard: &ZeroTrustScorecard,
     output_dir: &Path,
@@ -231,7 +237,9 @@ fn generate_summary_report(
         total_findings: findings.len() as u32,
         findings_by_severity: by_severity.clone(),
         scanners_used: scanners_used.to_vec(),
-        zt_scorecard: Some(zt_scorecard.clone()),
+        scanners_not_run: scanners_not_run.to_vec(),
+        zt_scorecard: (!find::has_unchecked_area(scanners_used, scanners_not_run))
+            .then(|| zt_scorecard.clone()),
         attack_chains: attack_chains.to_vec(),
     };
 
@@ -478,6 +486,7 @@ pub(crate) async fn run_scan(
     // Run scanners in parallel
     let mut all_findings: Vec<find::CanonicalFinding> = Vec::new();
     let mut scanners_used: Vec<String> = Vec::new();
+    let mut scanners_not_run: Vec<find::ScannerNotRun> = Vec::new();
 
     // Cap concurrent scanner processes: a full 12-layer scan with many
     // containers would otherwise spawn dozens of simultaneous scanner binaries.
@@ -501,7 +510,13 @@ pub(crate) async fn run_scan(
     .await;
 
     for (name, result) in scan_results {
-        scanners_used.push(name.clone());
+        match crate::scanner::not_run_reason(&result) {
+            None => scanners_used.push(name.clone()),
+            Some(reason) => scanners_not_run.push(find::ScannerNotRun {
+                name: name.clone(),
+                reason: reason.to_string(),
+            }),
+        }
         let (status, finding_count) = match &result {
             Ok(ScannerResult::Complete { findings, .. }) => {
                 tracing::info!("  {}: {} findings", name, findings.len());
@@ -576,17 +591,24 @@ pub(crate) async fn run_scan(
                     previous.len(),
                     resume_skipped_names.len()
                 );
-                for name in &resume_skipped_names {
-                    if !scanners_used.contains(name) {
-                        scanners_used.push(name.clone());
-                    }
-                }
-                all_findings.extend(previous);
+                all_findings.extend(
+                    previous
+                        .into_iter()
+                        .map(find::CanonicalFinding::without_secret_text),
+                );
             }
             Ok(_) => {}
             Err(e) => tracing::warn!("Resume mode: could not reload previous findings: {}", e),
         }
     }
+
+    // Scanners that --resume skipped completed in the earlier run
+    for name in resume_skipped_names {
+        if !scanners_used.contains(&name) {
+            scanners_used.push(name);
+        }
+    }
+    let has_unchecked_area = find::has_unchecked_area(&scanners_used, &scanners_not_run);
 
     // Normalize and deduplicate
     normalize::normalize_findings(&mut all_findings);
@@ -753,6 +775,7 @@ pub(crate) async fn run_scan(
         duration,
         &by_sev,
         &scanners_used,
+        &scanners_not_run,
         &attack_chains,
         &zt_scorecard,
         &output_path,
@@ -768,7 +791,15 @@ pub(crate) async fn run_scan(
 
     // Final stdout summary (mirrors old main.rs output)
     quiet_println!(args.quiet, "");
-    quiet_println!(args.quiet, "═══ ApeGuard Scan Complete ═══");
+    quiet_println!(
+        args.quiet,
+        "═══ ApeGuard Scan {} ═══",
+        if has_unchecked_area {
+            "Incomplete"
+        } else {
+            "Complete"
+        }
+    );
     quiet_println!(args.quiet, "  Target:  {}", target);
     quiet_println!(args.quiet, "  Duration: {:.1}s", duration);
     quiet_println!(
@@ -782,6 +813,9 @@ pub(crate) async fn run_scan(
         by_sev.info
     );
     quiet_println!(args.quiet, "  Attack Chains: {}", attack_chains.len());
+    for s in &scanners_not_run {
+        quiet_println!(args.quiet, "  Not run: {} ({})", s.name, s.reason);
+    }
     quiet_println!(args.quiet, "");
 
     Ok(ScanOutput {
@@ -792,6 +826,8 @@ pub(crate) async fn run_scan(
         duration_secs: duration,
         by_severity: by_sev,
         scanners_used,
+        scanners_not_run,
+        has_unchecked_area,
         attack_chains,
         zt_scorecard,
         reachability_result,

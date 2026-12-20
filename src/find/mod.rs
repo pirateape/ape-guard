@@ -39,6 +39,64 @@ pub struct CanonicalFinding {
     pub reachable: Option<bool>,
 }
 
+impl CanonicalFinding {
+    /// Remove text that can hold the secret itself. A finding about a secret
+    /// keeps its kind, file and line, which is enough to act on it.
+    ///
+    /// Applied to fresh scanner output and to findings read from disk, which an
+    /// older version may have written with the secret in them.
+    pub fn without_secret_text(mut self) -> Self {
+        const CREDENTIAL_CWES: [&str; 3] = ["CWE-259", "CWE-321", "CWE-798"];
+        let is_secret = matches!(
+            self.scanner,
+            ScannerType::Gitleaks | ScannerType::Trufflehog | ScannerType::TrivySecret
+        ) || self.cwe.as_deref().is_some_and(|cwe| {
+            CREDENTIAL_CWES
+                .iter()
+                .any(|id| cwe.split([':', ' ']).next() == Some(id))
+        });
+        if is_secret {
+            self.location.snippet = None;
+            self.evidence = None;
+        }
+        if self.scanner == ScannerType::Gitleaks {
+            self.remediation = Some(SECRET_REMEDIATION.to_string());
+        }
+        self
+    }
+}
+
+/// How to fix a secret found by Gitleaks
+pub const SECRET_REMEDIATION: &str = "Rotate the credential where it was issued, then remove it \
+     from the code. It stays in the git history, so removing it alone is not enough.";
+
+/// A requested scanner that didn't complete, so its checks say nothing
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScannerNotRun {
+    /// Scanner name (e.g. "gitleaks")
+    pub name: String,
+    /// Short reason, without scanner output: that can quote the scanned files
+    pub reason: String,
+}
+
+/// Whether a requested check was done by no scanner at all.
+///
+/// Gitleaks and TruffleHog both look for secrets, and Nuclei and ZAP both test a
+/// website, so one of each pair is enough. Every other scanner has its own check.
+pub fn has_unchecked_area(completed: &[String], not_run: &[ScannerNotRun]) -> bool {
+    fn area(scanner: &str) -> &str {
+        match scanner {
+            "gitleaks" | "trufflehog" => "secrets",
+            "nuclei-dast" | "zap" => "web",
+            other => other,
+        }
+    }
+    completed.is_empty()
+        || not_run
+            .iter()
+            .any(|n| !completed.iter().any(|c| area(c) == area(&n.name)))
+}
+
 /// Location of a finding within the target codebase.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FindingLocation {
@@ -322,9 +380,13 @@ pub struct ScanSummary {
     pub total_findings: u32,
     /// Breakdown of findings by severity
     pub findings_by_severity: FindingsBySeverity,
-    /// Names of scanners used
+    /// Names of the scanners that completed
     pub scanners_used: Vec<String>,
-    /// Zero Trust scorecard (if enabled)
+    /// Requested scanners that didn't complete
+    #[serde(default)]
+    pub scanners_not_run: Vec<ScannerNotRun>,
+    /// Zero Trust scorecard. `None` when a requested check didn't run: a score
+    /// would then pass off "not checked" as "nothing found".
     pub zt_scorecard: Option<ZeroTrustScorecard>,
     /// Attack chains identified
     pub attack_chains: Vec<AttackChain>,
@@ -478,5 +540,39 @@ mod tests {
             rule_id: "rule-1".into(),
         };
         assert_eq!(cr.scanner, ScannerType::Semgrep);
+    }
+
+    fn not_run(name: &str) -> ScannerNotRun {
+        ScannerNotRun {
+            name: name.to_string(),
+            reason: "not installed".to_string(),
+        }
+    }
+
+    #[test]
+    fn unchecked_area_needs_one_scanner_per_check() {
+        let ran = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        // Nothing ran
+        assert!(has_unchecked_area(&[], &[]));
+        assert!(has_unchecked_area(&[], &[not_run("gitleaks")]));
+        // One secrets scanner is enough
+        assert!(!has_unchecked_area(
+            &ran(&["gitleaks"]),
+            &[not_run("trufflehog")]
+        ));
+        assert!(!has_unchecked_area(
+            &ran(&["trufflehog"]),
+            &[not_run("gitleaks")]
+        ));
+        // Another check doesn't make up for it
+        assert!(has_unchecked_area(
+            &ran(&["semgrep"]),
+            &[not_run("gitleaks"), not_run("trufflehog")]
+        ));
+        assert!(has_unchecked_area(
+            &ran(&["trivy-vuln"]),
+            &[not_run("trivy-secret")]
+        ));
+        assert!(!has_unchecked_area(&ran(&["semgrep"]), &[]));
     }
 }

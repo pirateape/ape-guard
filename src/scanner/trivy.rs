@@ -132,6 +132,7 @@ impl Trivy {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct TrivyReport {
+            #[serde(default)] // left out when there was nothing to check
             results: Vec<TrivyResult>,
         }
 
@@ -245,6 +246,7 @@ impl Trivy {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct TrivyReport {
+            #[serde(default)] // left out when there was nothing to check
             results: Vec<TrivySecretResult>,
         }
 
@@ -266,7 +268,6 @@ impl Trivy {
             title: String,
             start_line: u32,
             end_line: u32,
-            match_content: String,
         }
 
         let report: TrivyReport =
@@ -302,7 +303,7 @@ impl Trivy {
                             column: None,
                             commit: None,
                             author: None,
-                            snippet: Some(s.match_content.clone()),
+                            snippet: None, // would hold the secret
                         },
                         cwe: Some("CWE-798".to_string()),
                         cvss: Some(7.5),
@@ -329,6 +330,7 @@ impl Trivy {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct TrivyReport {
+            #[serde(default)] // left out when there was nothing to check
             results: Vec<TrivyMisconfigResult>,
         }
 
@@ -531,7 +533,7 @@ mod tests {
                     "Title": "AWS Access Key",
                     "StartLine": 10,
                     "EndLine": 10,
-                    "MatchContent": "AKIAIOSFODNN7EXAMPLE"
+                    "Match": "key = AKIAIOSFODNN7EXAMPLE"
                 }]
             }]
         }"#;
@@ -544,5 +546,18 @@ mod tests {
         assert_eq!(findings[0].rule_id, "generic-api-key");
         assert_eq!(findings[0].severity, Severity::High);
         assert_eq!(findings[0].location.line, Some(10));
+        assert_eq!(findings[0].location.snippet, None);
+    }
+
+    #[test]
+    fn nothing_to_check_is_not_an_error() {
+        // Trivy leaves out "Results" when a project has no files it can check
+        let json = br#"{"SchemaVersion":2,"ArtifactName":"."}"#;
+        for mode in [TrivyMode::Vuln, TrivyMode::Secret, TrivyMode::Misconfig] {
+            let findings = Trivy::with_mode(mode)
+                .parse_output(json)
+                .expect("trivy test: parse_output should succeed");
+            assert!(findings.is_empty());
+        }
     }
 }

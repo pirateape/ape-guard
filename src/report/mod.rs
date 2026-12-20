@@ -72,6 +72,14 @@ pub fn generate_all_reports(
     Ok(generated)
 }
 
+/// The scorecard, unless the scan was too incomplete for one
+fn shown_scorecard<'a>(
+    summary: &ScanSummary,
+    zt_scorecard: &'a ZeroTrustScorecard,
+) -> Option<&'a ZeroTrustScorecard> {
+    summary.zt_scorecard.is_some().then_some(zt_scorecard)
+}
+
 /// Generate a single report
 #[expect(clippy::too_many_arguments)]
 pub fn generate_report(
@@ -107,7 +115,8 @@ pub fn generate_report(
     context.insert("total_findings", &summary.total_findings);
     context.insert("findings_by_severity", &summary.findings_by_severity);
     context.insert("scanners_used", &summary.scanners_used);
-    context.insert("zt_scorecard", zt_scorecard);
+    context.insert("scanners_not_run", &summary.scanners_not_run);
+    context.insert("zt_scorecard", &shown_scorecard(summary, zt_scorecard));
     context.insert("arch_diagram", &arch_diagram.unwrap_or(""));
 
     // Enrich findings with MITRE mapping
@@ -291,6 +300,9 @@ target: {{ target }}
 | **Scan ID** | {{ scan_id }} |
 | **Duration** | {{ duration_seconds }}s |
 | **Scanners** | {{ scanners_used | join(sep=", ") }} |
+{%- for s in scanners_not_run %}
+| **Not run** | {{ s.name }} ({{ s.reason }}) |
+{%- endfor %}
 | **Total Findings** | {{ total_findings }} |
 
 ### Findings by Severity
@@ -315,6 +327,8 @@ target: {{ target }}
 {%- for pillar in zt_scorecard.pillars %}
 | {{ pillar.name }} | {{ pillar.maturity }} | {{ pillar.gap_count }} | {{ pillar.score }} |
 {%- endfor %}
+{% else %}
+**Not scored.** A score needs every requested check to have run.
 {% endif %}
 
 ## Detailed Findings
@@ -396,6 +410,8 @@ Your **Zero Trust maturity score** is **{{ zt_scorecard.overall_score }} / {{ zt
 {%- for pillar in zt_scorecard.pillars %}
 | {{ pillar.name }} | {{ pillar.maturity }} | {{ pillar.score }}/100 |
 {%- endfor %}
+{% else %}
+**Not scored.** A score needs every requested check to have run.
 {% endif %}
 
 ## Finding Summary
@@ -408,6 +424,7 @@ Your **Zero Trust maturity score** is **{{ zt_scorecard.overall_score }} / {{ zt
 | Low | {{ findings_by_severity.low }} | Monitor or accept risk |
 
 **Total:** {{ total_findings }} findings across {{ scanners_used | length }} scanners.
+{%- if scanners_not_run %} **Not run:** {% for s in scanners_not_run %}{{ s.name }} ({{ s.reason }}){% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}
 
 ## Top Findings
 
@@ -478,7 +495,7 @@ pub fn generate_json_report(
     #[derive(serde::Serialize)]
     struct JsonReport<'a> {
         summary: &'a ScanSummary,
-        scorecard: &'a ZeroTrustScorecard,
+        scorecard: Option<&'a ZeroTrustScorecard>,
         arch_diagram: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         stride: Option<&'a crate::stride::StrideResult>,
@@ -523,7 +540,7 @@ pub fn generate_json_report(
 
     let report = JsonReport {
         summary,
-        scorecard: zt_scorecard,
+        scorecard: shown_scorecard(summary, zt_scorecard),
         arch_diagram,
         stride: stride_result,
         policy: policy_result,
@@ -551,6 +568,7 @@ pub fn generate_sarif_report(
     std::fs::create_dir_all(output_dir)?;
 
     // Build SARIF 2.1.0 compliant structure
+    // Empty fields must be left out: the schema doesn't allow null.
     // Reference: https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html
     #[derive(serde::Serialize)]
     struct SarifReport {
@@ -585,13 +603,17 @@ pub fn generate_sarif_report(
     #[derive(serde::Serialize)]
     struct SarifRule {
         id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         #[serde(rename = "shortDescription")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         short_description: Option<SarifMessage>,
         #[serde(rename = "fullDescription")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         full_description: Option<SarifMessage>,
         #[serde(rename = "defaultConfiguration")]
         default_configuration: SarifDefaultConfig,
+        #[serde(skip_serializing_if = "Option::is_none")]
         properties: Option<serde_json::Value>,
     }
 
@@ -614,6 +636,7 @@ pub fn generate_sarif_report(
         level: String,
         message: SarifMessage,
         locations: Vec<SarifLocation>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         properties: Option<serde_json::Value>,
     }
 
@@ -627,6 +650,7 @@ pub fn generate_sarif_report(
     struct SarifPhysicalLocation {
         #[serde(rename = "artifactLocation")]
         artifact_location: SarifArtifactLocation,
+        #[serde(skip_serializing_if = "Option::is_none")]
         region: Option<SarifRegion>,
     }
 
@@ -692,7 +716,9 @@ pub fn generate_sarif_report(
                 crate::find::Severity::Low | crate::find::Severity::Info => "note",
             };
             SarifResult {
-                rule_id: f.rule_id.clone(),
+                rule_id: rules
+                    .get(rule_index)
+                    .map_or_else(|| f.rule_id.clone(), |rule| rule.id.clone()),
                 rule_index,
                 level: level.to_string(),
                 message: SarifMessage {
@@ -703,7 +729,7 @@ pub fn generate_sarif_report(
                         artifact_location: SarifArtifactLocation {
                             uri: f.location.file.to_string_lossy().to_string(),
                         },
-                        region: f.location.line.map(|l| SarifRegion {
+                        region: f.location.line.filter(|l| *l > 0).map(|l| SarifRegion {
                             start_line: l as usize,
                         }),
                     },
@@ -733,7 +759,8 @@ pub fn generate_sarif_report(
             results,
             properties: json!({
                 "apeguard": {
-                    "zt_scorecard": zt_scorecard,
+                    "zt_scorecard": shown_scorecard(summary, zt_scorecard),
+                    "scanners_not_run": summary.scanners_not_run,
                     "scan_target": summary.target,
                     "scan_id": summary.scan_id,
                     "arch_diagram": arch_diagram,
@@ -797,7 +824,8 @@ pub fn generate_html_report(
     context.insert("total_findings", &summary.total_findings);
     context.insert("findings_by_severity", &summary.findings_by_severity);
     context.insert("scanners_used", &summary.scanners_used);
-    context.insert("zt_scorecard", zt_scorecard);
+    context.insert("scanners_not_run", &summary.scanners_not_run);
+    context.insert("zt_scorecard", &shown_scorecard(summary, zt_scorecard));
     context.insert("findings", &enriched_findings);
     context.insert("arch_diagram", &arch_diagram.unwrap_or(""));
     context.insert("apeguard_version", env!("CARGO_PKG_VERSION"));
@@ -981,6 +1009,11 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
     </div>
     {% endfor %}
   </div>
+  {% else %}
+  <p><strong>Not scored.</strong> A score needs every requested check to have run.</p>
+  {% endif %}
+  {% if scanners_not_run %}
+  <p><strong>Not run:</strong> {% for s in scanners_not_run %}{{ s.name }} ({{ s.reason }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
   {% endif %}
 
   {% if arch_diagram %}
@@ -1246,6 +1279,7 @@ mod tests {
                 info: 0,
             },
             scanners_used: vec!["Gitleaks".to_string(), "Semgrep".to_string()],
+            scanners_not_run: vec![],
             zt_scorecard: Some(scorecard.clone()),
             attack_chains: vec![],
         };
@@ -1654,6 +1688,7 @@ mod tests {
                 info: 0,
             },
             scanners_used: vec!["ApeGuard".to_string()],
+            scanners_not_run: vec![],
             zt_scorecard: Some(empty_scorecard()),
             attack_chains: vec![],
         };

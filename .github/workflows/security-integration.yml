@@ -56,14 +56,34 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y \
             openssl libssl-dev pkg-config
+      - name: Install uv (Python package manager)
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      # Same versions as in the Dockerfile. Checkov and Syft are not installed,
+      # so the report lists them as not run.
       - name: Install scanners
+        env:
+          GITLEAKS_VERSION: "8.24.2"
+          TRIVY_VERSION: "0.70.0"
+          SEMGREP_VERSION: "1.110.0"
         run: |
-          cargo install gitleaks --locked || true
-          cargo install trufflehog --locked || true
-          cargo install semgrep --locked || true
-          cargo install trivy --locked || true
-          cargo install syft --locked || true
-          cargo install checkov --locked || true
+          install_release() { # <repository> <version> <archive> <checksums> <binary>
+            local base="https://github.com/$1/releases/download/v$2"
+            curl -sSfLO --retry 3 "$base/$3"
+            curl -sSfLO --retry 3 "$base/$4"
+            grep " $3\$" "$4" | sha256sum -c -
+            sudo tar xzf "$3" -C /usr/local/bin "$5"
+          }
+          cd "$RUNNER_TEMP"
+          install_release gitleaks/gitleaks "$GITLEAKS_VERSION" \
+            "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            "gitleaks_${GITLEAKS_VERSION}_checksums.txt" gitleaks
+          install_release aquasecurity/trivy "$TRIVY_VERSION" \
+            "trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+            "trivy_${TRIVY_VERSION}_checksums.txt" trivy
+          # This Semgrep version needs pkg_resources, which newer setuptools lack,
+          # and doesn't start on Python 3.14
+          uv tool install --python 3.12 --with "setuptools<81" "semgrep==${SEMGREP_VERSION}"
+          gitleaks version && trivy --version && semgrep --version
       - name: Build ApeGuard
         run: cargo build --release
       - name: Run ApeGuard scan (Layers 1-7)
@@ -109,7 +129,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv (Python package manager)
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Install snyk-agent-scan (MCP security scanner)
         run: uvx snyk-agent-scan@latest --help || echo "snyk-agent-scan requires SNYK_TOKEN"
       - name: Scan MCP configs for tool poisoning

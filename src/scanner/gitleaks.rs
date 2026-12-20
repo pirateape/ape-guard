@@ -124,8 +124,6 @@ impl Scanner for Gitleaks {
             StartLine: Option<u32>,
             EndLine: Option<u32>,
             File: String,
-            Match: String,
-            Secret: String,
             RuleID: String,
             Author: Option<String>,
             Commit: Option<String>,
@@ -169,17 +167,13 @@ impl Scanner for Gitleaks {
                     column: None,
                     commit: f.Commit.clone(),
                     author: f.Author.clone(),
-                    snippet: Some(f.Match.to_string()),
+                    snippet: None, // would hold the secret
                 },
                 cwe: Some("CWE-798".to_string()), // Hardcoded Credentials
                 cvss: Some(7.5),
-                remediation: Some(format!(
-                    "Remove the secret from code. Rotate the credential. \
-                     Check git history: `git log --all -p -S \"{}\"`",
-                    f.Secret.chars().take(20).collect::<String>()
-                )),
+                remediation: Some(crate::find::SECRET_REMEDIATION.to_string()),
                 fix_effort: Some("15 minutes".to_string()),
-                evidence: Some(format!("Match: {}", f.Match)),
+                evidence: None, // would hold the secret
                 tags: f.Tags.clone(),
                 zt_pillars: vec!["identity".to_string(), "devices".to_string()],
                 cross_refs: vec![],
@@ -244,6 +238,11 @@ mod tests {
             .as_ref()
             .expect("gitleaks test: f1 should have remediation")
             .contains("Rotate"));
+        // No part of the secret is kept
+        let kept = serde_json::to_string(&findings).expect("gitleaks test: findings to JSON");
+        for part in ["AKIA", "Match"] {
+            assert!(!kept.contains(part), "finding holds {part}");
+        }
         assert_eq!(f1.location.commit.as_deref(), Some("a1b2c3d4"));
         assert!(f1.tags.contains(&"aws".to_string()));
 
