@@ -134,15 +134,26 @@ jobs:
           subject-path: "artifacts/**/apeguard-*"
           subject-name: apeguard
 
+      - name: Get the notes from the changelog
+        run: |
+          awk -v v="## [${GITHUB_REF_NAME#v}]" 'index($0, v) == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
+          test -s notes.md
+
       - name: Create release
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           files: artifacts/**/*
+          body_path: notes.md
           generate_release_notes: true
           draft: false
           prerelease: false
 
-      # NOTE: Homebrew tap update is handled by the separate
-      # update-homebrew-tap.yml workflow triggered on release:published.
-      # That workflow runs independently and won't block the release if
-      # the tap update fails or HOMEBREW_TAP_TOKEN is not set.
+  # Not part of the release job, so that a problem here doesn't block a release
+  update-homebrew:
+    needs: create-release
+    permissions: {}
+    uses: ./.github/workflows/update-homebrew-tap.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

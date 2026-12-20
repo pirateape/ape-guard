@@ -4,14 +4,28 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
-### Changed
+## [2.0.0] — 2026-12-20
 
+**Builds that weren't really scanning may now fail.** If a scanner is missing or broken, ApeGuard says so, instead of reporting a clean result with a perfect score. Run `apeguard version` to see which scanners are installed.
+
+### Breaking changes
+
+- **`.apeguard.yaml` in the scanned folder is no longer loaded**, because a repository could use it to run its own programs. Pass it with `--config .apeguard.yaml`, or keep your settings in `~/.apeguard.yaml`
+- LLM enhancement is off unless `llm.enabled` is set
+- The scan cache moved from `.apeguard/cache` to the user's cache folder
 - **Exit code 2 when nothing was checked** — a scan in which no scanner ran used to end with exit code 0 and a perfect score. With `--fail-on` or `--ci`, a scan in which a requested check didn't run also exits with 2
 - The Zero Trust score is left out (`null` in JSON, "Not scored" in the other reports) when a requested check was done by no scanner. Gitleaks and TruffleHog count as alternatives for secrets, Nuclei and ZAP for websites
 - `scanners_used` lists only the scanners that completed. The others are in the new `scanners_not_run`, with the reason
 
+### Added
+
+- The built-in Rego hardening policies run when the policy folder has no `.rego` files. They were never loaded before
+
 ### Security
 
+- LLM fixes with shell commands or shell characters in them are rejected
+- Markdown reports escape text from findings
+- The MCP server refuses website addresses that lead to private networks
 - **Reports never hold secrets** — the fix for a Gitleaks finding quoted the first 20 characters, and the findings log and the cache held the whole match. Findings about secrets now keep their kind, file and line only, also when read from an older cache
 
 ### Fixed
@@ -21,6 +35,9 @@ All notable changes to ApeGuard are documented here.
 - Trivy counted as failed for projects without anything to check
 - GitHub rejected every SARIF report with findings, because empty fields were written as `null`
 - Rule ids in SARIF results didn't match the list of rules
+- `include_unknown` and `max_findings` for context drift were ignored
+- `report` used the details of the latest scan instead of the chosen one
+- The Homebrew tap is updated with every release
 
 ## [0.5.3] — 2026-10-26
 
