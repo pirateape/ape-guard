@@ -704,7 +704,7 @@ mod tests {
             .expect("get_latest_scan_record should succeed")
             .expect("should have a record");
         assert_eq!(record.scan_id, "scan-1");
-        assert_eq!(record.target, "/my/target");
+        assert_eq!(record.target, full_target("/my/target"));
         assert_eq!(record.started_at, "2026-01-01T00:00:00Z");
         assert_eq!(record.completed_at.as_deref(), Some("2026-01-01T00:05:00Z"));
         assert_eq!(record.total_findings, 1);
