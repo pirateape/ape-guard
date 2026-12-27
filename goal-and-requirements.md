@@ -33,7 +33,7 @@ instead of a dozen siloed reports.
 ## What it already does (capabilities, inferred from code)
 
 - **12 scanning layers** orchestrated in parallel: secrets (Gitleaks, TruffleHog), SAST
-  (Semgrep), SCA (Trivy vuln/secret/misconfig), container (Trivy image), DAST (Nuclei, OWASP ZAP),
+  (Semgrep), SCA (Trivy vuln/secret/misconfig), container (Trivy image), DAST (Nuclei),
   IaC (Checkov), SBOM (Syft), context drift (native Rust), MCP security, Terraform IaC,
   AWS S3, TLS certificates. Layers 1–4 run by default; the rest are opt-in (`--layers`).
 - **Canonical finding model** (`find::CanonicalFinding`): scanner, rule_id, severity,
@@ -64,8 +64,8 @@ instead of a dozen siloed reports.
   strips instruction-injection and dangerous-command patterns.
 - **Reports**: technical (engineers), executive (leadership), roadmap (engineering managers);
   output formats md / json / sarif / html; auto-generated Mermaid architecture risk diagram.
-- **Caching**: SQLite-backed scan cache (`cache.rs`) with TTL pruning, `--resume` skip of
-  completed scanners, `--no-cache` force re-scan.
+- **Caching**: SQLite-backed scan history (`cache.rs`), kept for 90 days, for `report` and `compare`;
+  `--no-cache` leaves a scan out of it. `--resume` skips completed scanners.
 - **Config** (`config.rs`): merge defaults → config file (`--config` or the user's home folder, never the
   scanned folder) → env (`APEGUARD_*`) → CLI flags; scanner binary paths, cache TTL, report formats/types, filters, reachability,
   stride, policy.

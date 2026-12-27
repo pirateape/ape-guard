@@ -12,9 +12,10 @@ pub struct ContainerScanner {
 }
 
 impl ContainerScanner {
-    pub fn new(image: &str) -> Self {
+    /// `binary` is a custom Trivy path (`binaries.trivy` in the config)
+    pub fn new(image: &str, binary: Option<String>) -> Self {
         ContainerScanner {
-            binary: "trivy".to_string(),
+            binary: binary.unwrap_or_else(|| "trivy".to_string()),
             image: image.to_string(),
         }
     }
@@ -226,7 +227,7 @@ mod tests {
             }]
         }"#;
 
-        let scanner = ContainerScanner::new("node:18-alpine");
+        let scanner = ContainerScanner::new("node:18-alpine", None);
         let findings = scanner
             .parse_container_vuln(json.as_bytes())
             .expect("container test: parse_container_vuln should succeed");
@@ -248,7 +249,7 @@ mod tests {
     #[test]
     fn test_parse_container_vuln_empty() {
         let json = r#"{ "Results": [{ "Target": "clean:latest" }] }"#;
-        let scanner = ContainerScanner::new("clean:latest");
+        let scanner = ContainerScanner::new("clean:latest", None);
         let findings = scanner
             .parse_container_vuln(json.as_bytes())
             .expect("container test: parse_container_vuln should succeed");
@@ -257,7 +258,7 @@ mod tests {
 
     #[test]
     fn test_parse_container_vuln_invalid_json() {
-        let scanner = ContainerScanner::new("test:latest");
+        let scanner = ContainerScanner::new("test:latest", None);
         assert!(scanner.parse_container_vuln(b"{bad").is_err());
     }
 }

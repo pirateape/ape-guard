@@ -1193,6 +1193,68 @@ esac
         assert_eq!(answers[2]["result"]["isError"], true);
     }
 
+    #[test]
+    fn mcp_scan_gives_the_same_result_as_the_command() {
+        let semgrep = SEMGREP_WITH_COMMENT.replace("a.py", "tests/a.py");
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_ONE), ("semgrep", &semgrep)]);
+        let policies = machine.path("home/.apeguard/policies");
+        std::fs::create_dir_all(&policies).unwrap();
+        std::fs::write(
+            policies.join("p.rego"),
+            r#"package apeguard
+policy_actions contains entry if {
+    some f in input.findings
+    entry := {"finding_id": f.id, "action": "escalate", "severity": "Critical"}
+}
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            machine.path("home/.apeguard.yaml"),
+            "strict: true\npolicy:\n  enabled: true\n",
+        )
+        .unwrap();
+        machine.scan("1,2", &[]).success();
+        let report = machine.report();
+        std::fs::remove_dir_all(machine.path("out")).unwrap();
+
+        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scan","arguments":{"target":"code","layers":[1,2]}}}"#;
+        let answer = &serve(&machine, &[call])[0];
+        let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+        let scan: serde_json::Value = serde_json::from_str(text).unwrap();
+        // The one in test code is hidden, and the policy raised the other
+        assert_eq!(scan["findings_hidden"], 1);
+        assert_eq!(scan["total_findings"], 1);
+        assert_eq!(scan["findings"][0]["severity"], "Critical");
+        assert!(scan["findings"][0]["risk_score"]["overall"].is_number());
+        assert_eq!(report["findings"].as_array().unwrap().len(), 1);
+        assert_eq!(report["findings"][0]["severity"], "Critical");
+        // It leaves no reports behind
+        assert!(!machine.path("out").exists() && !machine.path(".apeguard").exists());
+    }
+
+    #[test]
+    fn custom_tool_paths_are_used_everywhere() {
+        let machine = Machine::new(&[(
+            "my-trivy",
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo 'Version: 9.9.9' && exit 0\necho '{}'\n",
+        )]);
+        let trivy = machine.path("bin/my-trivy");
+        std::fs::write(
+            machine.path("home/.apeguard.yaml"),
+            format!("binaries:\n  trivy: {}\n", trivy.display()),
+        )
+        .unwrap();
+        machine
+            .run(&["version"])
+            .success()
+            .stdout(predicate::str::contains("Trivy: Version: 9.9.9"))
+            .stdout(predicate::str::contains("TruffleHog: not found"));
+        machine
+            .scan("4", &["--container", "nginx:latest", "--ci"])
+            .success();
+    }
+
     const CRITICAL_RULE: &str = "aws-access-token";
 
     fn gitleaks_finds(file: &str) -> String {

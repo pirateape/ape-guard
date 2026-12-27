@@ -93,7 +93,7 @@ Use this as a checklist when applying for the badge and as a guide for future im
 |-----------|--------|----------|
 | **static_analysis** — Runs static analysis tools | ✅ Met | `cargo clippy`, `cargo-deny`, `cargo-machete` in `ci.yml` |
 | **static_analysis_fixed** — Fixes exploitable problems | ✅ Met | 0 clippy warnings; accepted advisories are listed with reasons in `deny.toml` |
-| **dynamic_analysis** — Runs dynamic analysis | ⚠️ Partial | Integration tests + dogfooded ApeGuard scan; `cargo-fuzz` planned |
+| **dynamic_analysis** — Runs dynamic analysis | ✅ Met | Integration tests, dogfooded ApeGuard scan, and `cargo-fuzz` on the parsers in CI (`fuzz` job) |
 | **dynamic_analysis_unsafe** — Memory/behavior analysis for unsafe code | ✅ Met | 0 `unsafe` blocks in crate |
 
 ---

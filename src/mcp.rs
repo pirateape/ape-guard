@@ -575,140 +575,51 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
             .unwrap_or_default();
     }
 
-    // Build config and open cache for persistence
-    let cfg = load_effective_config()?;
-    let strict = strict || cfg.strict;
-    let cache = if cfg.cache.enabled {
-        if let Ok(cache) = crate::cache::ScanCache::open(&cfg.cache.path) {
-            let _ = cache.enforce_ttl(cfg.cache.ttl_hours);
-            Some(cache)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    // Run scanners
-    use crate::scanner::{
-        aws_s3::AwsS3Scanner, checkov::Checkov, container::ContainerScanner, context_drift,
-        dast::DastScanner, gitleaks::Gitleaks, mcp_security::McpScanner, semgrep::Semgrep,
-        syft::Syft, terraform::TerraformScanner, tls::TlsScanner, trivy::Trivy,
-        trufflehog::Trufflehog, Scanner, ScannerResult,
-    };
+    let mut cfg = load_effective_config()?;
+    cfg.strict |= strict;
     let target_path = validate_mcp_target_path(target)?;
-    let mut scanners: Vec<Box<dyn Scanner>> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
 
     for layer in &layers {
         match layer {
-            1 => {
-                scanners.push(Box::new(
-                    Gitleaks::with_binary(cfg.binaries.gitleaks.clone()).strict(strict),
-                ));
-                scanners.push(Box::new(Trufflehog::with_binary(
-                    cfg.binaries.trufflehog.clone(),
-                )));
-            }
-            2 => scanners.push(Box::new(
-                Semgrep::with_binary(cfg.binaries.semgrep.clone()).strict(strict),
-            )),
-            3 => {
-                scanners.push(Box::new(Trivy::with_mode_and_binary(
-                    crate::scanner::trivy::TrivyMode::Vuln,
-                    cfg.binaries.trivy.clone(),
-                )));
-                scanners.push(Box::new(Trivy::with_mode_and_binary(
-                    crate::scanner::trivy::TrivyMode::Secret,
-                    cfg.binaries.trivy.clone(),
-                )));
-                scanners.push(Box::new(Trivy::with_mode_and_binary(
-                    crate::scanner::trivy::TrivyMode::Misconfig,
-                    cfg.binaries.trivy.clone(),
-                )));
-            }
-            4 => {
-                if container_images.is_empty() {
-                    warnings.push("Layer 4 requested but no container images provided. Use arguments.container=[\"image:tag\"].".to_string());
-                } else {
-                    for image in &container_images {
-                        scanners.push(Box::new(ContainerScanner::new(image)));
-                    }
-                }
-            }
-            5 => {
-                if let Some(url) = web_target.as_deref() {
-                    validate_mcp_web_target(url)?;
-                    scanners.push(Box::new(DastScanner::new(url)));
-                    scanners.push(Box::new(crate::scanner::zap::ZapScanner::new(url)));
-                } else {
-                    warnings.push("Layer 5 requested but no web target provided. Use arguments.web=\"https://example.com\".".to_string());
-                }
-            }
-            6 => {
-                scanners.push(Box::new(Checkov::with_binary(cfg.binaries.checkov.clone())));
-            }
-            7 => {
-                scanners.push(Box::new(Syft::with_binary(cfg.binaries.syft.clone())));
-            }
-            8 => {
-                scanners.push(Box::new(
-                    context_drift::ContextDriftScanner::new(&target_path)
-                        .with_unknown(cfg.context_drift.include_unknown)
-                        .with_max_findings(cfg.context_drift.max_findings),
-                ));
-            }
-            9 => {
-                scanners.push(Box::new(McpScanner));
-            }
-            10 => {
-                scanners.push(Box::new(TerraformScanner::with_binary(
-                    cfg.binaries.checkov.clone(),
-                )));
-            }
-            11 => {
-                scanners.push(Box::new(AwsS3Scanner));
-            }
-            12 => {
-                scanners.push(Box::new(TlsScanner));
-            }
-            _ => {
-                warnings.push(format!("Unknown layer: {}. Supported layers: 1-12.", layer));
-            }
+            4 if container_images.is_empty() => warnings.push("Layer 4 requested but no container images provided. Use arguments.container=[\"image:tag\"].".to_string()),
+            5 => match web_target.as_deref() {
+                Some(url) => validate_mcp_web_target(url)?,
+                None => warnings.push("Layer 5 requested but no web target provided. Use arguments.web=\"https://example.com\".".to_string()),
+            },
+            1..=12 => {}
+            _ => warnings.push(format!("Unknown layer: {}. Supported layers: 1-12.", layer)),
         }
     }
 
-    let mut all_findings: Vec<CanonicalFinding> = Vec::new();
-    let mut scanners_used: Vec<String> = Vec::new();
-    let mut scanners_not_run: Vec<crate::find::ScannerNotRun> = Vec::new();
+    // The answer has the results, so the report files aren't kept
+    let reports = crate::scanner::TempFolder::new()?;
+    let scan = crate::orchestrate::run_scan(
+        crate::orchestrate::ScanArgs {
+            target: &target_path.to_string_lossy(),
+            layers: &layers,
+            severity: &crate::cli::SeverityFilter::All,
+            fail_on: &crate::cli::FailOnThreshold::Never,
+            output_dir: reports.path(),
+            no_cache: false,
+            quiet: true, // stdout is for MCP messages only
+            ci: false,
+            resume: false,
+            grade: false,
+            stride: false,
+            policy: false,
+            policy_dir: None,
+            formats: Vec::new(),
+            web_target: web_target.clone(),
+            containers: container_images.clone(),
+            report_types: Vec::new(),
+        },
+        &cfg,
+    )
+    .await?;
+    scan.save(target, &cfg);
 
-    for s in &scanners {
-        let name = s.name();
-        let result = s.scan(&target_path).await;
-        match crate::scanner::not_run_reason(&result) {
-            None => scanners_used.push(name.to_string()),
-            Some(reason) => scanners_not_run.push(crate::find::ScannerNotRun {
-                name: name.to_string(),
-                reason: reason.to_string(),
-            }),
-        }
-        match result {
-            Ok(ScannerResult::Complete { findings, .. }) => {
-                all_findings.extend(findings);
-            }
-            Ok(ScannerResult::NotInstalled { name, hint }) => {
-                tracing::warn!("{} not installed: {}", name, hint);
-            }
-            Ok(ScannerResult::Error { name, error }) => {
-                tracing::warn!("{} error: {}", name, error);
-            }
-            Err(e) => {
-                tracing::warn!("{} failed: {}", name, e);
-            }
-        }
-    }
-
-    let complete = !crate::find::has_unchecked_area(&scanners_used, &scanners_not_run);
+    let complete = !scan.has_unchecked_area;
     if !complete {
         warnings.push(
             "Some requested checks didn't run, so there is no score: see scanners_not_run."
@@ -716,37 +627,9 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
         );
     }
 
-    // Process findings
-    crate::normalize::normalize_findings(&mut all_findings);
-    crate::dedup::cross_reference(&mut all_findings);
-    let deduped = crate::dedup::deduplicate(all_findings);
-
-    // Build attack chains
-    let chains = crate::chain::build_attack_chains(&deduped);
-
-    // Build scorecard
-    let scorecard = crate::normalize::compute_zt_scorecard(&deduped);
-
-    // Persist to cache if available (makes MCP scan results available for report/compare)
-    if let Some(ref cache) = cache {
-        let scan_id = uuid::Uuid::new_v4().to_string();
-        let started_at = chrono::Utc::now().to_rfc3339();
-        let completed_at = chrono::Utc::now().to_rfc3339();
-        let _ = cache.record_scan(crate::cache::RecordScanInput {
-            scan_id: &scan_id,
-            target,
-            started_at: &started_at,
-            completed_at: &completed_at,
-            total_findings: deduped.len() as u32,
-            scanners_used: &scanners_used,
-            scanners_not_run: &scanners_not_run,
-            findings: &deduped,
-            store_findings: true,
-        });
-    }
-
     // Only the answer is filtered: the score and the saved scan cover everything
-    let reported: Vec<&CanonicalFinding> = deduped
+    let reported: Vec<&CanonicalFinding> = scan
+        .findings
         .iter()
         .filter(|f| min_severity.as_ref().is_none_or(|min| f.severity >= *min))
         .collect();
@@ -754,18 +637,19 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
     Ok(json!({
         "target": target,
         "requested_layers": layers,
-        "strict": strict,
+        "strict": cfg.strict,
         "container_images": container_images,
         "web_target": web_target,
         "warnings": warnings,
         "total_findings": reported.len(),
-        "unfiltered_total": deduped.len(),
-        "scanners_used": scanners_used,
-        "scanners_not_run": scanners_not_run,
+        "unfiltered_total": scan.findings.len(),
+        "findings_hidden": scan.findings_hidden,
+        "scanners_used": scan.scanners_used,
+        "scanners_not_run": scan.scanners_not_run,
         "complete": complete,
-        "attack_chains": chains.len(),
-        "zt_score": complete.then_some(scorecard.overall_score),
-        "zt_max_score": scorecard.max_score,
+        "attack_chains": scan.attack_chains.len(),
+        "zt_score": complete.then_some(scan.zt_scorecard.overall_score),
+        "zt_max_score": scan.zt_scorecard.max_score,
         "findings": reported.iter().map(|f| json!({
             "id": f.id,
             "scanner": format!("{:?}", f.scanner),
@@ -774,6 +658,7 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
             "title": f.title,
             "file": f.location.file.to_string_lossy(),
             "line": f.location.line,
+            "risk_score": f.risk_score,
         })).collect::<Vec<_>>(),
     }))
 }

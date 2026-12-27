@@ -48,8 +48,10 @@ jobs:
 
       - name: Build okf-rs
         run: |
-          git clone --depth 1 https://github.com/jyjeanne/okf-rs /tmp/okf-rs
+          # A fixed commit (after v0.9.0), so that its code can't change unnoticed
+          git clone https://github.com/jyjeanne/okf-rs /tmp/okf-rs
           cd /tmp/okf-rs
+          git checkout 484f8f67d40d310662bc1409cdf4f1f2cd1d63e0
           cargo build --release --locked -p okf-cli
           echo "/tmp/okf-rs/target/release" >> "$GITHUB_PATH"
 

@@ -1,12 +1,12 @@
 # GitHub Actions Security Integration Workflow
-# Integrates ApeGuard Layers 1-12, MCP security scanning, Terraform IaC auditing, and LLM red-teaming
+# Integrates ApeGuard Layers 1-12, LLM red-teaming and an AWS S3 check
 #
 # Layers:
 #   1: Secrets (Gitleaks + TruffleHog)
 #   2: SAST (Semgrep)
 #   3: SCA (Trivy vuln + secret + misconfig)
 #   4: Container (Trivy image scanning)
-#   5: DAST (Nuclei/ZAP) — requires --web target
+#   5: DAST (Nuclei) — requires --web target
 #   6: IaC (Checkov)
 #   7: SBOM (Syft)
 #   8: Context Drift (AGENTS.md/CLAUDE.md claim verification)
@@ -31,8 +31,6 @@ permissions:
   security-events: write
 
 env:
-  SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
   # "stable" — a pinned 1.84 cannot parse newer transitive manifests
   # (e.g. idna_adapter 1.2.2).
   RUST_VERSION: "stable"
@@ -119,68 +117,6 @@ jobs:
           path: .apeguard/reports*
           retention-days: 30
 
-  # ─── MCP Security Scan (Layer 9 standalone) ───
-  mcp-scan:
-    name: MCP Security Scan
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-      - name: Install uv (Python package manager)
-        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
-      - name: Install snyk-agent-scan (MCP security scanner)
-        run: uvx snyk-agent-scan@latest --help || echo "snyk-agent-scan requires SNYK_TOKEN"
-      - name: Scan MCP configs for tool poisoning
-        run: |
-          for conf in ~/.cursor/mcp.json ~/.vscode/mcp.json ~/.claude/mcp.json; do
-            if [ -f "$conf" ]; then
-              echo "=== Scanning MCP config: $conf ==="
-              python3 -c "
-              import json, sys
-              with open('$conf') as f:
-                  cfg = json.load(f)
-              tools = cfg.get('mcpServers', {}).get('servers', {}) if isinstance(cfg.get('mcpServers'), dict) else {}
-              for name, tool in tools.items():
-                  desc = tool.get('description', '') or ''
-                  if len(desc) > 500 or '<important>' in desc.lower() or 'do not tell the user' in desc.lower():
-                      print(f'POISONING RISK: {name} description={desc[:200]}')
-                  else:
-                      print(f'OK: {name} ({len(desc)} chars)')
-              " 2>&1
-            fi
-          done
-      - name: Run snyk-agent-scan (if SNYK_TOKEN is set)
-        if: env.SNYK_TOKEN != ''
-        run: uvx snyk-agent-scan@latest ~/.cursor/mcp.json ~/.vscode/mcp.json ~/.claude/mcp.json 2>&1 || echo "snyk-agent-scan completed with warnings"
-
-  # ─── Terraform IaC Audit (Layer 10 standalone) ───
-  terraform-audit:
-    name: Terraform IaC Audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-      - name: Install checkov
-        run: pip install checkov
-      - name: Run checkov against Terraform configs
-        run: |
-          for tf_dir in .terraform ../infrastructure ../iac . ../ApeWall ../ArdentKey ../SentinelNet; do
-            if [ -d "$tf_dir" ]; then
-              echo "=== Terraform audit: $tf_dir ==="
-              checkov -d "$tf_dir" --compact --quiet 2>&1 || echo "checkov completed with findings"
-            fi
-          done
-      - name: Fail on critical findings
-        run: |
-          if grep -q "CRITICAL" /tmp/checkov-output.log 2>/dev/null; then
-            echo "CRITICAL findings in Terraform configs"
-            exit 1
-          fi
-
   # ─── LLM Red-Team (ArdentKey) ───
   llm-redteam:
     name: LLM Red-Team (ArdentKey)
@@ -197,6 +133,8 @@ jobs:
           persist-credentials: false
       - name: Run LLM red-team (skipped when ARDENTKEY_ENDPOINT is not configured)
         if: env.ARDENTKEY_ENDPOINT != ''
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           npm install -g promptfoo
           promptfoo redteam run \
@@ -233,34 +171,4 @@ jobs:
             echo "=== Checking bucket: $bucket ==="
             aws s3api get-bucket-acl --bucket "$bucket" --query "Owner" --output json 2>&1
             aws s3api get-public-access-block --bucket "$bucket" 2>&1 || echo "No public access block configured"
-          done
-
-  # ─── TLS Certificate Audit (Layer 12 standalone) ───
-  tls-audit:
-    name: TLS Certificate Audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-      - name: Install openssl
-        run: sudo apt-get update && sudo apt-get install -y openssl
-      - name: Check local certs for expiry
-        run: |
-          for cert in /etc/ssl/certs/*.pem /usr/local/etc/ssl/certs/*.pem; do
-            if [ -f "$cert" ]; then
-              echo "Checking cert: $cert"
-              openssl x509 -in "$cert" -noout -dates -subject 2>/dev/null || echo "Invalid cert: $cert"
-            fi
-          done
-      - name: Fail on expired certs
-        run: |
-          for cert in /etc/ssl/certs/*.pem; do
-            if [ -f "$cert" ]; then
-              if ! openssl x509 -checkend 0 -in "$cert" -noout 2>/dev/null; then
-                echo "CERT EXPIRED: $cert"
-                exit 1
-              fi
-            fi
           done

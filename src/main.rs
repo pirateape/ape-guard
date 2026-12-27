@@ -27,7 +27,6 @@ pub(crate) mod llm;
 pub(crate) mod policy;
 pub(crate) mod policy_pack;
 
-use chrono::Utc;
 use sha2::Digest;
 
 macro_rules! quiet_println {
@@ -146,22 +145,7 @@ async fn main() -> anyhow::Result<()> {
                 policy_dir: policy_dir.clone(),
             };
             let scan_output = orchestrate::run_scan(scan_args, &cfg).await?;
-            if cfg.cache.enabled {
-                let now = Utc::now().to_rfc3339();
-                if let Err(e) = scan_output.cache.record_scan(cache::RecordScanInput {
-                    scan_id: &scan_output.scan_id,
-                    target: &target,
-                    started_at: &scan_output.started_at,
-                    completed_at: &now,
-                    total_findings: scan_output.findings.len() as u32,
-                    scanners_used: &scan_output.scanners_used,
-                    scanners_not_run: &scan_output.scanners_not_run,
-                    findings: &scan_output.findings,
-                    store_findings: cfg.cache.store_findings,
-                }) {
-                    tracing::warn!("Failed to record scan in cache: {}", e);
-                }
-            }
+            scan_output.save(&target, &cfg);
             if scan_output.fail_threshold_reached {
                 std::process::exit(1);
             }
@@ -198,7 +182,7 @@ async fn main() -> anyhow::Result<()> {
             handle_config(subcommand, &cfg)?;
         }
         cli::Command::Version => {
-            print_version(args.quiet).await?;
+            print_version(&cfg.binaries, args.quiet).await?;
         }
         cli::Command::Completions { shell } => {
             cli::generate_completions(*shell);
@@ -809,24 +793,31 @@ async fn handle_cache(
 }
 
 /// Print version and dependency status
-async fn print_version(quiet: bool) -> anyhow::Result<()> {
+async fn print_version(binaries: &config::ScannerBinaries, quiet: bool) -> anyhow::Result<()> {
     quiet_println!(quiet, "ApeGuard v{}", env!("CARGO_PKG_VERSION"));
     quiet_println!(quiet, "License: {}", env!("CARGO_PKG_LICENSE"));
     quiet_println!(quiet, "");
 
     // Check if each scanner is available
-    let scanners: [(&str, &str, &[&str]); 6] = [
-        ("Gitleaks", "gitleaks", &["version"]),
-        ("Semgrep", "semgrep", &["--version"]),
-        ("Trivy", "trivy", &["--version"]),
-        ("Nuclei", "nuclei", &["-version"]),
-        ("Checkov", "checkov", &["--version"]),
-        ("Syft", "syft", &["--version"]),
+    let b = binaries;
+    let scanners: [(&str, &str, Option<&String>, &str); 7] = [
+        ("Gitleaks", "gitleaks", b.gitleaks.as_ref(), "version"),
+        (
+            "TruffleHog",
+            "trufflehog",
+            b.trufflehog.as_ref(),
+            "--version",
+        ),
+        ("Semgrep", "semgrep", b.semgrep.as_ref(), "--version"),
+        ("Trivy", "trivy", b.trivy.as_ref(), "--version"),
+        ("Nuclei", "nuclei", None, "-version"),
+        ("Checkov", "checkov", b.checkov.as_ref(), "--version"),
+        ("Syft", "syft", b.syft.as_ref(), "--version"),
     ];
 
-    for (name, binary, args) in &scanners {
-        let status = tokio::process::Command::new(binary)
-            .args(*args)
+    for (name, default, custom, arg) in scanners {
+        let status = tokio::process::Command::new(custom.map_or(default, String::as_str))
+            .arg(arg)
             .output()
             .await;
 

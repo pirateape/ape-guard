@@ -10,6 +10,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
+# A workspace member, so Cargo needs it to read Cargo.toml
+COPY fuzz/ fuzz/
 RUN mkdir src && echo "fn main() {}" > src/main.rs
 RUN cargo build --release --locked 2>/dev/null || true
 RUN rm -rf src

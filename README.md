@@ -28,7 +28,7 @@ apeguard scan
 - **AI adversarial grader** — Ollama-powered verification that challenges each finding as false positive, with confidence scoring (optional `--grade` flag)
 - **Risk scoring engine** — 6-dimension unified risk score (severity, confidence, context, attack chains, ZT pillar coverage, AI grade) for every finding + per-scanner health metrics
 - **Architecture risk diagram** — Auto-generated Mermaid diagram of component risks
-- **Caching** — SQLite-backed scan cache with TTL-based pruning avoids re-scanning unchanged targets
+- **Scan history** — Scans are saved for 90 days, so you can compare them (`compare`) and make their reports again (`report`). Every scan still checks everything
 - **LLM remediation** — Ollama-powered remediation suggestions (local, off unless `llm.enabled` is set)
 - **Policy-as-Code** — Rego policies that block, escalate, downgrade, flag or tag findings (`--policy`), with a built-in container and Kubernetes hardening pack
 - **STRIDE coverage** — Shows which threat categories your findings cover (`--stride`)
@@ -60,7 +60,6 @@ brew install trivy
 # DAST / dynamic scanning (Layer 5 — optional)
 brew install nuclei
 # or: https://github.com/projectdiscovery/nuclei/releases
-# OWASP ZAP also runs in this layer when `zap-cli` is installed
 
 # IaC misconfiguration scanning (Layer 6 — optional)
 pip install checkov
@@ -118,7 +117,7 @@ apeguard scan --layers 1,2,3
 # Scan a container image (layer 4)
 apeguard scan --container nginx:latest
 
-# Scan a web target with Nuclei and ZAP (layer 5 must be selected, can take up to 30 minutes)
+# Scan a web target with Nuclei (layer 5 must be selected, can take up to 30 minutes)
 apeguard scan --layers 5 --web https://example.com
 
 # Generate an HTML report as well as markdown
@@ -199,7 +198,7 @@ Layer  1  Secrets        Gitleaks + TruffleHog   regex/entropy secret detection
 Layer  2  SAST           Semgrep                 static analysis (40+ languages)
 Layer  3  SCA            Trivy                   filesystem dependency vulnerabilities
 Layer  4  Container      Trivy image             container image vulnerabilities
-Layer  5  DAST           Nuclei + OWASP ZAP      dynamic web / template scanning
+Layer  5  DAST           Nuclei                  dynamic web / template scanning
 Layer  6  IaC            Checkov                 Terraform / K8s / CloudFormation misconfig
 Layer  7  SBOM           Syft                    software bill of materials inventory
 Layer  8  Config drift   ContextDrift (native)   agent-context vs repository drift
@@ -229,7 +228,6 @@ Target
   trivy ────────┤
   container ────┤
   nuclei ───────┤
-  zap ──────────┤
   checkov ──────┤
   syft ─────────┤
   context_drift ┤
@@ -368,7 +366,7 @@ policy:
   policy_dir: .apeguard/policies # starts at the folder of this file
 ```
 
-`apeguard init` writes every available setting. The scan cache is kept in your user cache folder (`~/.cache/apeguard`, or `~/Library/Caches/apeguard` on macOS) unless `cache.path` is set.
+`apeguard init` writes every available setting. The scan cache is kept in your user cache folder (`~/.cache/apeguard`, or `~/Library/Caches/apeguard` on macOS) unless `cache.path` is set. Scans older than `cache.ttl_hours` (default 2160, which is 90 days) are deleted; 0 keeps them all.
 
 Policies are never read from the scanned folder unless you choose it, because they can hide findings. Without `policy_dir`, ApeGuard looks in `~/.apeguard/policies`.
 
@@ -395,7 +393,7 @@ Most MCP clients start the server themselves, with a configuration like this:
 
 | Tool | Description |
 |------|-------------|
-| `scan` | Run a full security assessment (layers 1-12) with optional severity filter |
+| `scan` | Run a full security assessment (layers 1-12) with optional severity filter. Uses your filters and policies, like `apeguard scan` |
 | `findings` | Return findings from the last scan with severity filter and limit |
 | `scorecard` | Return the Zero Trust scorecard for the last scan |
 | `chains` | Return the attack-chain analysis for the last scan |
@@ -448,7 +446,6 @@ src/
 │   ├── trivy.rs       # Layer 3: Filesystem SCA
 │   ├── container.rs   # Layer 4: Container image scanning
 │   ├── dast.rs        # Layer 5: DAST (Nuclei)
-│   ├── zap.rs         # Layer 5: DAST (OWASP ZAP)
 │   ├── checkov.rs     # Layer 6: IaC misconfiguration scanning
 │   ├── syft.rs        # Layer 7: SBOM inventory
 │   ├── context_drift/ # Layer 8: Context drift

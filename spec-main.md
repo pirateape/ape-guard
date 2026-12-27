@@ -21,7 +21,7 @@ installs a SIGINT/SIGTERM handler that cleans up child scanner processes (`pkill
 loads config, and dispatches to each command: `scan` (builds `orchestrate::ScanArgs`,
 runs `run_scan`, records scan in cache, exits 1 on fail threshold), `report` (regenerate
 from cache), `compare` (diff two snapshots), `init` (generate `.apeguard.yaml`),
-`config` (validate/paths/show), `version` (scanner availability status), `completions`,
+`config` (validate/paths/show), `version` (scanner availability status, for the paths in `binaries`), `completions`,
 `serve` (MCP server), `cache` (stats/prune).
 
 ## Boundary

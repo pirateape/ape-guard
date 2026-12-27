@@ -88,7 +88,7 @@ It serves as groundwork for a formal external security review.
 | 8.2 | Threat model documented | ✅ | STRIDE threat model (`src/stride.rs`) + Zero Trust UZTF v2.0 (`src/normalize.rs`) |
 | 8.3 | Penetration test | ❌ | Needs external test |
 | 8.4 | Code review by external party | ❌ | Needs external review |
-| 8.5 | Fuzzing campaign | ⚠️ | Planned via `cargo-fuzz` / `proptest` ; not in CI yet |
+| 8.5 | Fuzzing campaign | ⚠️ | `cargo-fuzz` runs for a minute per target in CI (scanner output, scanned context and MCP files); no longer campaign yet |
 
 ---
 

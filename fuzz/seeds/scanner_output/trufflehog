@@ -1,0 +1,1 @@
+{"SourceMetadata": {"Data": {"Filesystem": {"file": "a.py", "line": 1}}}, "SourceID": 1, "SourceType": 15, "SourceName": "s", "DetectorType": 2, "DetectorName": "AWS", "DecoderName": "PLAIN", "Verified": false, "Raw": "x", "Redacted": "x"}

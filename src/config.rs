@@ -220,7 +220,7 @@ impl Default for Config {
                 // able to pre-seed a cache DB inside the scanned tree. Falls
                 // back to .apeguard/cache only if HOME is unavailable.
                 path: user_cache_dir().unwrap_or_else(|| PathBuf::from(".apeguard/cache")),
-                ttl_hours: 24,
+                ttl_hours: 24 * 90,
                 store_findings: true,
             },
             report: ReportConfig {
@@ -642,7 +642,7 @@ pub fn generate_init(path: Option<String>, _template: cli::InitTemplate) -> anyh
          #   2 = SAST (Semgrep)\n\
          #   3 = SCA (Trivy vulns)\n\
          #   4 = Container (Trivy image)\n\
-         #   5 = DAST (Nuclei/Zap)\n"
+         #   5 = DAST (Nuclei)\n"
     );
 
     std::fs::write(&config_path, commented)?;
@@ -732,7 +732,7 @@ mod tests {
         merge(&mut base, overlay);
         assert_eq!(base.cache.path, PathBuf::from("/custom/cache"));
         assert!(base.cache.enabled); // kept default
-        assert_eq!(base.cache.ttl_hours, 24); // kept default
+        assert_eq!(base.cache.ttl_hours, 24 * 90); // kept default
         assert!(base.cache.store_findings); // kept default
     }
 

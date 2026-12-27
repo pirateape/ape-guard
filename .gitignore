@@ -33,7 +33,6 @@ knowledge/
 entities.json
 
 # Local agent / project scaffolding — not for public commits
-AGENTS.md
 context.md
 todo.md
 sync-context.sh
@@ -65,3 +64,9 @@ node_modules/
 .dependency-cache/
 .opencode/backlog/
 .opencode/memory/
+
+# Fuzz artifacts — regenerable, not source code
+fuzz/corpus/
+fuzz/artifacts/
+fuzz/Cargo.lock
+fuzz/target/

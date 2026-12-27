@@ -11,6 +11,9 @@ updates:
       day: "monday"
       time: "09:00"
       timezone: "Australia/Brisbane"
+    # Bad releases are often found within days. Security updates don't wait
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
@@ -36,6 +39,9 @@ updates:
       day: "monday"
       time: "09:00"
       timezone: "Australia/Brisbane"
+    # Bad releases are often found within days. Security updates don't wait
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
@@ -53,6 +59,9 @@ updates:
       day: "monday"
       time: "09:00"
       timezone: "Australia/Brisbane"
+    # Bad releases are often found within days. Security updates don't wait
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - "dependencies"

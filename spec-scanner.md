@@ -22,7 +22,7 @@ shared helpers: `binary_exists`, `generate_finding_id` (AG-{SCANNER}-{DATE}-{NON
 `run_in_empty_folder`, `TempFolder`, and `reject_flag_like_arg` (argument-injection
 guard for scanner targets).
 
-The directory holds 14 scanner implementations, each wrapping an external CLI or native
+The directory holds 13 scanner implementations, each wrapping an external CLI or native
 Rust logic:
 
 - `gitleaks.rs` — Gitleaks secrets (Layer 1)
@@ -30,9 +30,8 @@ Rust logic:
 - `semgrep.rs` — Semgrep SAST (Layer 2)
 - `trivy.rs` — Trivy in 3 modes: Vuln (SCA, Layer 3), Secret (Layer 3), Misconfig
   (Layer 3), plus Container mode (Layer 4)
-- `container.rs` — ContainerScanner for container images (Layer 4)
+- `container.rs` — ContainerScanner for container images (Layer 4), with the same `binaries.trivy` as layer 3
 - `dast.rs` — DastScanner via Nuclei (Layer 5); at most 30 minutes; a line of output that can't be read is a failure
-- `zap.rs` — ZapScanner via OWASP ZAP's `zap-cli` (Layer 5)
 - `checkov.rs` — Checkov IaC misconfiguration (Layer 6)
 - `syft.rs` — Syft SBOM inventory (Layer 7)
 - `context_drift/` — ContextDriftScanner (Layer 8, native Rust; types/discover/parse/verify)
@@ -56,6 +55,7 @@ Rust logic:
 - Finding IDs use the shared `generate_finding_id(prefix, index)` format so all scanners
   emit `AG-{SCANNER}-{DATE}-{NONCE8}-{SEQ}`.
 - `scan` removes secret text from every finding (`without_secret_text`).
+- `fuzz/` includes this module and `find` by path, so neither may use another ApeGuard module.
 - A non-zero exit without any output (for Gitleaks: with an empty report) is a failure, not a clean result. `not_run_reason` turns a failed
   result into a short reason that never quotes scanner output.
 - `reject_flag_like_arg` blocks scanner targets beginning with `-` to prevent argument
