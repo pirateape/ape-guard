@@ -8,7 +8,7 @@ on:
         type: string
         required: true
     secrets:
-      HOMEBREW_TAP_TOKEN:
+      HOMEBREW_TAP_DEPLOY_KEY:
         required: true
   workflow_dispatch:
     inputs:
@@ -39,8 +39,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: pirateape/homebrew-tap
-          # Also used by git push below
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          # Works for the tap only and doesn't expire. Also used by git push below
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           path: homebrew-tap
 
       - name: Update formula
@@ -61,5 +61,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add Formula/apeguard.rb
-          git commit -m "Update apeguard to $TAG"
+          # Nothing to commit when the formula is already right. The push still tests the key
+          git diff --cached --quiet || git commit -m "Update apeguard to $TAG"
           git push origin main
