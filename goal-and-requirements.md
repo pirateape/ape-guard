@@ -33,7 +33,7 @@ instead of a dozen siloed reports.
 ## What it already does (capabilities, inferred from code)
 
 - **12 scanning layers** orchestrated in parallel: secrets (Gitleaks, TruffleHog), SAST
-  (Semgrep), SCA (Trivy vuln/secret/misconfig), container (Trivy image), DAST (Nuclei),
+  (Semgrep), SCA (Trivy vuln/secret/misconfig), container (Trivy image), DAST (Nuclei, OWASP ZAP),
   IaC (Checkov), SBOM (Syft), context drift (native Rust), MCP security, Terraform IaC,
   AWS S3, TLS certificates. Layers 1–4 run by default; the rest are opt-in (`--layers`).
 - **Canonical finding model** (`find::CanonicalFinding`): scanner, rule_id, severity,
@@ -66,8 +66,8 @@ instead of a dozen siloed reports.
   output formats md / json / sarif / html; auto-generated Mermaid architecture risk diagram.
 - **Caching**: SQLite-backed scan cache (`cache.rs`) with TTL pruning, `--resume` skip of
   completed scanners, `--no-cache` force re-scan.
-- **Config** (`config.rs`): merge defaults → `.apeguard.yaml` → env (`APEGUARD_*`) → CLI
-  flags; scanner binary paths, cache TTL, report formats/types, filters, reachability,
+- **Config** (`config.rs`): merge defaults → config file (`--config` or the user's home folder, never the
+  scanned folder) → env (`APEGUARD_*`) → CLI flags; scanner binary paths, cache TTL, report formats/types, filters, reachability,
   stride, policy.
 - **False-positive suppression** (`filter.rs`): 6 stages — path exclusions (test/vendor/
   examples), test-code low-severity suppression, cross-scanner confirmation for low/info,
@@ -75,14 +75,14 @@ instead of a dozen siloed reports.
 - **CLI commands** (`cli.rs`): scan, report, compare, init, config, version, completions,
   serve (MCP server), cache (stats/prune).
 - **MCP server** (`mcp.rs`): tools scan/findings/scorecard/chains/arch_analysis; resources
-  `apeguard://reports/latest`, `apeguard://scorecard/latest`, `apeguard://arch_analysis`.
+  `apeguard://reports/latest`, `apeguard://scorecard/latest`.
 - **Reachability** (`reachability.rs`): import-graph BFS from discovered entry points to
   mark findings reachable/unreachable (dead-code findings lower risk).
 - **STRIDE coverage** (`stride.rs`: findings mapped to Spoofing/Tampering/Repudiation/
   Information Disclosure/Denial of Service/Elevation of Privilege; coverage ratio per
   category vs threshold.
 - **Policy-as-code** (`policy.rs`): Rego/OPA (regorus) policies evaluated against findings;
-  actions block/escalate/downgrade/flag/tag.
+  actions block/escalate/downgrade/flag/tag; built-in container/Kubernetes hardening pack as fallback.
 
 ## Explicit non-goals (confirmed by user)
 
@@ -99,7 +99,3 @@ instead of a dozen siloed reports.
 
 - The exact version at which layer 8 (context drift) and layer 11 (AWS S3) became stable is
   not recorded in code; treat as "shipped" pending user confirmation.
-- `ScannerType::Zap` exists in the enum but no `zap.rs` scanner impl is wired into
-  `orchestrate.rs` — may be a stub or dead variant (P3/P4).
-- `report/html` and `pdf` are listed in the README; the CLI `CompareFormat::Html` returns
-  "not yet implemented" — treat HTML compare as unimplemented.

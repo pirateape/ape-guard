@@ -44,7 +44,7 @@ entry points, to flag dead-code findings (unreachable = lower risk). Pipeline:
 ## Notes
 
 - Opt-in (`enabled` defaults false).
-- Go import resolution is skipped (V1) — Go uses full module paths, not relative file paths.
+- Go imports are resolved through the module path in `go.mod`; imports from other modules are ignored.
 - `#[expect(dead_code)]` on `ReachabilityResult` fields (P3/P4: not all read yet).
 
 ## Tests

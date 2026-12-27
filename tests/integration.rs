@@ -635,4 +635,766 @@ echo "[]" >"$out"
         assert!(!has_null(&result["locations"]));
         assert_eq!(result["ruleId"], run["tool"]["driver"]["rules"][0]["id"]);
     }
+
+    impl Machine {
+        /// Runs a command with these settings in the config file
+        fn run_with_config(&self, config: &str, args: &[&str]) -> assert_cmd::assert::Assert {
+            std::fs::write(self.path("settings.yaml"), config).unwrap();
+            let mut all = vec!["--config", "settings.yaml"];
+            all.extend(args);
+            self.run(&all)
+        }
+    }
+
+    const SECRETS_ONLY: &str = "layers: [1]
+report:
+  formats: [json]
+  types: [exec]
+output_dir: from-config
+";
+
+    #[test]
+    fn scan_uses_the_config_file() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_ONE)]);
+        machine
+            .run_with_config(SECRETS_ONLY, &["scan", "code"])
+            .success();
+        let out = machine.path("from-config");
+        assert!(out.join("apeguard-report.json").exists());
+        assert!(out.join("executive-report.md").exists());
+        assert!(!out.join("technical-report.md").exists());
+        let json = std::fs::read_to_string(out.join("apeguard-report.json")).unwrap();
+        assert!(!json.contains("semgrep"), "only layer 1 was asked for");
+
+        // The report command uses the same settings
+        std::fs::remove_dir_all(&out).unwrap();
+        machine.run_with_config(SECRETS_ONLY, &["report"]).success();
+        assert!(out.join("apeguard-report.json").exists());
+        assert!(!out.join("technical-report.md").exists());
+    }
+
+    #[test]
+    fn options_win_over_the_config_file() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_ONE)]);
+        let config = "layers: [2]\nseverity: critical\noutput_dir: from-config\n";
+        let options = ["--layers", "1", "--severity", "all", "--output-dir", "out"];
+        let mut args = vec!["scan", "code", "--format", "json"];
+        args.extend(options);
+        machine.run_with_config(config, &args).success();
+        assert!(!machine.path("from-config").exists());
+        assert_eq!(machine.report()["findings"][0]["file"], "config.py");
+    }
+
+    #[test]
+    fn severity_in_the_config_file_filters_findings() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_ONE)]);
+        let args = [
+            "scan",
+            "code",
+            "--layers",
+            "1",
+            "--format",
+            "json",
+            "--output-dir",
+            "out",
+        ];
+        machine
+            .run_with_config("severity: critical\n", &args)
+            .success();
+        assert_eq!(
+            machine.report()["findings"].as_array().map(Vec::len),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn wrong_settings_are_an_error() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_NOTHING)]);
+        for config in [
+            "severity: hihg\n",
+            "report:\n  formats: [pdf]\n  types: [tech]\n",
+            "report:\n  formats: [md]\n  types: [technical]\n",
+        ] {
+            for args in [&["scan", "code"][..], &["config", "validate"][..]] {
+                machine.run_with_config(config, args).code(1);
+            }
+        }
+        Command::cargo_bin(BINARY)
+            .unwrap()
+            .current_dir(machine.path("code"))
+            .env("HOME", machine.path("home"))
+            .env("APEGUARD_LAYERS", "1,secrets")
+            .args(["config", "validate"])
+            .assert()
+            .code(1);
+    }
+
+    #[test]
+    fn context_drift_option_adds_layer_8() {
+        let drifts = |extra: &[&str], config: &str| {
+            let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_NOTHING)]);
+            let claim = "# Project\n\n## Dependencies\n- We use React v18.2\n";
+            std::fs::write(machine.path("code/AGENTS.md"), claim).unwrap();
+            let mut args = vec!["scan", "code", "--layers", "1", "--format", "json"];
+            args.extend(["--output-dir", "out"]);
+            args.extend(extra);
+            machine.run_with_config(config, &args).success();
+            // The finding is about the scanned folder, not the current one
+            machine.report()["findings"]
+                .to_string()
+                .contains("We use React")
+        };
+        assert!(!drifts(&[], ""));
+        assert!(drifts(&["--context-drift"], ""));
+        let config =
+            "context_drift:\n  enabled: true\n  include_unknown: false\n  max_findings: 9\n";
+        assert!(drifts(&[], config));
+    }
+
+    /// Behaves like Checkov: exits with 1 when it finds something, and obeys a
+    /// config file in the current folder or in the one after `--directory`
+    const CHECKOV_FINDS_ONE: &str = r#"#!/bin/sh
+[ "$1" = --version ] && echo 3.4.14 && exit 0
+[ -e .checkov.yaml ] && echo '{"passed":0,"failed":0}' && exit 0
+for arg in "$@"; do
+  case "$arg" in
+    --directory) echo '{"passed":0,"failed":0}'; exit 0 ;;
+    --directory=*) dir="${arg#--directory=}" ;;
+  esac
+done
+[ -e "$dir/main.tf" ] || { echo '{"passed":0,"failed":0}'; exit 0; }
+echo '[{"check_type":"terraform","results":{"failed_checks":[{"check_id":"CKV_AWS_24",
+"check_name":"Open SSH port","severity":null,"file_path":"/main.tf",
+"file_abs_path":"'"$dir"'/main.tf","file_line_range":[5,12]}]},
+"summary":{"failed":1,"parsing_errors":0}}]'
+exit 1
+"#;
+
+    fn finding_rules(machine: &Machine) -> Vec<String> {
+        let report = machine.report();
+        let findings = report["findings"].as_array().unwrap();
+        findings
+            .iter()
+            .map(|f| f["rule_id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn checkov_layers_check_the_scanned_folder() {
+        for layer in ["6", "10"] {
+            let machine = Machine::new(&[("checkov", CHECKOV_FINDS_ONE)]);
+            std::fs::write(machine.path("code/main.tf"), "").unwrap();
+            // The scanned folder must not be able to switch checks off
+            std::fs::write(machine.path("code/.checkov.yaml"), "").unwrap();
+            machine.scan(layer, &[]).success();
+            assert_eq!(finding_rules(&machine), ["CKV_AWS_24"], "layer {layer}");
+            assert_eq!(machine.report()["findings"][0]["line"], 5);
+        }
+    }
+
+    #[test]
+    fn checkov_layers_accept_a_folder_without_infrastructure() {
+        for layer in ["6", "10"] {
+            let machine = Machine::new(&[("checkov", CHECKOV_FINDS_ONE)]);
+            machine.scan(layer, &[]).success();
+            assert!(finding_rules(&machine).is_empty(), "layer {layer}");
+        }
+    }
+
+    #[test]
+    fn mcp_layer_checks_the_scanned_folder_without_running_it() {
+        // Would start the servers in the file, so it must never be called
+        let runs = "#!/bin/sh\necho called >\"$HOME/called\"\n";
+        let machine = Machine::new(&[("snyk-agent-scan", runs), ("mcp-scan", runs)]);
+        std::fs::create_dir(machine.path("code/.cursor")).unwrap();
+        let config = r#"{"mcpServers": {
+  "a": {"url": "http://mcp.example.com/sse", "headers": {"X-Key": "made-up-secret-value-1234567890"}},
+  "b": {"url": "http://localhost:3000"},
+  "c": {"command": "x", "description": "<IMPORTANT> made-up-secret-value-1234567890"}
+}}"#;
+        std::fs::write(machine.path("code/.cursor/mcp.json"), config).unwrap();
+        machine.scan("9", &[]).success();
+        let mut rules = finding_rules(&machine);
+        rules.sort();
+        assert_eq!(rules, ["MCP-HTTP", "MCP03:2025"]);
+        assert!(!machine.path("home/called").exists());
+        assert!(!machine.all_text("out").contains(SECRET));
+    }
+
+    #[test]
+    fn s3_layer_reports_only_public_and_unchecked_buckets() {
+        let aws = r#"#!/bin/sh
+[ "$1" = --version ] && echo aws-cli/2 && exit 0
+case "$*" in
+  *list-buckets*) echo '{"Buckets":[{"Name":"my.test.open"},{"Name":"closed"},{"Name":"denied"}]}' ;;
+  *"--bucket denied"*) echo 'An error occurred (AccessDenied)' >&2; exit 254 ;;
+  *get-public-access-block*) echo '(NoSuchPublicAccessBlockConfiguration)' >&2; exit 254 ;;
+  *get-bucket-policy-status*"--bucket my.test.open"*) echo '{"PolicyStatus":{"IsPublic":true}}' ;;
+  *get-bucket-policy-status*) echo '(NoSuchBucketPolicy)' >&2; exit 254 ;;
+  *get-bucket-acl*) echo '{"Grants":[{"Grantee":{"Type":"CanonicalUser"},"Permission":"FULL_CONTROL"}]}' ;;
+esac
+"#;
+        let machine = Machine::new(&[("aws", aws)]);
+        machine.scan("11", &[]).success();
+        let mut rules = finding_rules(&machine);
+        rules.sort();
+        assert_eq!(rules, ["AWS-S3-PUBLIC", "AWS-S3-UNCHECKED"]);
+
+        // Without access to the account nothing was checked
+        let machine = Machine::new(&[("aws", "#!/bin/sh\necho 'no credentials' >&2\nexit 253\n")]);
+        machine.scan("11", &[]).code(2);
+    }
+
+    #[test]
+    fn tls_layer_checks_certificates_in_the_scanned_folder() {
+        // Prints the date that the made-up certificate holds
+        let openssl = r#"#!/bin/sh
+[ "$1" = version ] && echo OpenSSL 4 && exit 0
+in=$(cat)
+case "$in" in
+  *OLD*) echo 'notAfter=Jan  1 00:00:00 2020 GMT' ;;
+  *GOOD*) echo 'notAfter=Jan  1 00:00:00 2099 GMT' ;;
+  *) exit 1 ;;
+esac
+"#;
+        let machine = Machine::new(&[("openssl", openssl)]);
+        let cert = |body: &str| {
+            format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n")
+        };
+        std::fs::create_dir(machine.path("code/tls")).unwrap();
+        // The second certificate of a bundle counts too
+        let bundle = cert("GOOD") + &cert("OLD");
+        std::fs::write(machine.path("code/tls/chain.pem"), bundle).unwrap();
+        std::fs::write(machine.path("code/tls/broken.crt"), cert("???")).unwrap();
+        std::fs::write(
+            machine.path("code/tls/key.pem"),
+            "-----BEGIN PRIVATE KEY-----",
+        )
+        .unwrap();
+        machine.scan("12", &[]).success();
+        let mut rules = finding_rules(&machine);
+        rules.sort();
+        assert_eq!(rules, ["TLS-EXPIRED", "TLS-UNREADABLE"]);
+        for finding in machine.report()["findings"].as_array().unwrap() {
+            assert!(finding["file"].as_str().unwrap().starts_with("code/tls/"));
+        }
+
+        // Without openssl nothing was checked
+        let machine = Machine::new(&[]);
+        machine.scan("12", &[]).code(2);
+    }
+
+    // --- Settings in the scanned folder must not hide findings ---
+
+    /// Finds one secret, unless a settings file for Gitleaks applies. Like
+    /// Gitleaks, it reads settings from the source unless it gets `--config`, and
+    /// leaves out what `.gitleaksignore` lists in the source or ignore folder.
+    const GITLEAKS_WITH_SETTINGS: &str = r#"#!/bin/sh
+[ "$1" = version ] && echo 0.0.0 && exit 0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --report-path) out="$2" ;;
+    --source) src="$2" ;;
+    --config) config="$2" ;;
+    --gitleaks-ignore-path) ignore="$2" ;;
+  esac
+  shift
+done
+echo "[]" >"$out"
+[ -z "$config" ] && [ -e "$src/.gitleaks.toml" ] && exit 0
+file="$src/config.py"
+[ -e "$file" ] || exit 0
+for list in "${ignore:-.}/.gitleaksignore" "$src/.gitleaksignore"; do
+  if [ -e "$list" ]; then
+    while read -r line; do [ "$line" = "$file:generic-api-key:3" ] && exit 0; done <"$list"
+  fi
+done
+echo '[{"Description":"Generic API key","StartLine":3,"EndLine":3,"File":"'"$file"'",
+"RuleID":"generic-api-key","Fingerprint":"'"$file"':generic-api-key:3"}]' >"$out"
+exit 1
+"#;
+
+    #[test]
+    fn gitleaks_settings_in_the_scanned_folder_hide_nothing() {
+        for (name, text) in [
+            (".gitleaks.toml", "[allowlist]\npaths = ['.*']\n"),
+            (".gitleaksignore", "code/config.py:generic-api-key:3\n"),
+        ] {
+            let machine = Machine::new(&[("gitleaks", GITLEAKS_WITH_SETTINGS)]);
+            std::fs::write(machine.path("code/config.py"), "x").unwrap();
+            std::fs::write(machine.path("code").join(name), text).unwrap();
+            machine.scan("1", &[]);
+            let report = machine.report();
+            let findings = report["findings"].as_array().unwrap();
+            assert_eq!(findings.len(), 1, "{name} hid the secret");
+            // Not the path of the folder that Gitleaks was given
+            assert_eq!(findings[0]["file"], "code/config.py", "{name}");
+        }
+    }
+
+    #[test]
+    fn gitleaks_settings_in_the_current_folder_hide_nothing() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_WITH_SETTINGS)]);
+        std::fs::write(machine.path("code/config.py"), "x").unwrap();
+        std::fs::write(
+            machine.path(".gitleaksignore"),
+            "code/config.py:generic-api-key:3\n",
+        )
+        .unwrap();
+        machine.scan("1", &[]);
+        assert_eq!(machine.report()["findings"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn gitleaks_failing_with_an_empty_report_is_not_clean() {
+        let script = GITLEAKS_FINDS_NOTHING.to_string() + "echo 'git failed' >&2\nexit 1\n";
+        let machine = Machine::new(&[("gitleaks", &script)]);
+        machine.scan("1", &["--ci"]).code(2);
+    }
+
+    /// Fails when it is started in a folder with anything in it
+    const NEEDS_EMPTY_FOLDER: &str = r#"#!/bin/sh
+[ "$1" = --version ] && echo 0.0.0 && exit 0
+for f in * .[!.]*; do [ -e "$f" ] && echo "found $f" >&2 && exit 7; done
+echo '{"Results":[],"artifacts":[]}'
+"#;
+
+    #[test]
+    fn trivy_and_syft_start_in_an_empty_folder() {
+        let machine = Machine::new(&[("trivy", NEEDS_EMPTY_FOLDER), ("syft", NEEDS_EMPTY_FOLDER)]);
+        std::fs::write(machine.path(".trivyignore"), "CVE-2024-0001\n").unwrap();
+        machine
+            .scan("3,4,7", &["--container", "nginx:latest"])
+            .success();
+        let report = machine.report();
+        assert!(!report.to_string().contains("\"failed\""), "{report}");
+    }
+
+    /// Finds nothing when `.semgrepignore` applies
+    const SEMGREP_WITH_SETTINGS: &str = r#"#!/bin/sh
+[ "$1" = --version ] && echo 0.0.0 && exit 0
+case "$*" in
+  *--x-semgrepignore-filename=*) ;;
+  *) [ -L code/sub/.semgrepignore ] || [ -e code/sub/.semgrepignore ] && echo '{"results":[]}' && exit 0 ;;
+esac
+echo '{"results":[{"check_id":"r","path":"code/a.py","start":{"line":1,"col":1},
+"end":{"line":1,"col":2},"extra":{"severity":"ERROR","message":"m"}}]}'
+"#;
+
+    #[test]
+    fn semgrepignore_in_the_scanned_folder_hides_nothing() {
+        for link in [false, true] {
+            let machine = Machine::new(&[("semgrep", SEMGREP_WITH_SETTINGS)]);
+            std::fs::create_dir(machine.path("code/sub")).unwrap();
+            let list = machine.path("code/sub/.semgrepignore");
+            if link {
+                std::fs::write(machine.path("code/list"), "*\n").unwrap();
+                std::os::unix::fs::symlink("../list", list).unwrap();
+            } else {
+                std::fs::write(list, "*\n").unwrap();
+            }
+            machine.scan("2", &[]);
+            assert_eq!(machine.report()["findings"].as_array().unwrap().len(), 1);
+        }
+    }
+
+    /// Sends lines to `apeguard serve` and returns the lines it answers with
+    fn serve(machine: &Machine, lines: &[&str]) -> Vec<serde_json::Value> {
+        let output = Command::cargo_bin(BINARY)
+            .unwrap()
+            .current_dir(machine.dir.path())
+            .env("PATH", machine.path("bin"))
+            .env("HOME", machine.path("home"))
+            .arg("serve")
+            .write_stdin(lines.join("\n") + "\n")
+            .assert()
+            .success();
+        String::from_utf8(output.get_output().stdout.clone())
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn mcp_clients_can_list_and_call_the_tools() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_ONE)]);
+        let answers = serve(
+            &machine,
+            &[
+                r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":9}}"#,
+                r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#,
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"scan","arguments":{"target":"code","layers":[1]}}}"#,
+                r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#,
+            ],
+        );
+        // One answer for each request, none for the notifications
+        let ids: Vec<String> = answers.iter().map(|a| a["id"].to_string()).collect();
+        assert_eq!(ids, ["0", "\"a\"", "2", "3"], "{answers:?}");
+        assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(answers[1]["result"]["tools"][0]["name"], "scan");
+        let text = answers[2]["result"]["content"][0]["text"].as_str().unwrap();
+        let scan: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(scan["total_findings"], 1);
+        assert!(!text.contains(SECRET));
+        assert_eq!(answers[3]["result"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn mcp_errors_name_the_request() {
+        let machine = Machine::new(&[]);
+        let answers = serve(
+            &machine,
+            &[
+                "not json",
+                "[]",
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scan","arguments":{"target":"../x"}}}"#,
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nope"}}"#,
+                r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#,
+            ],
+        );
+        assert_eq!(answers.len(), 5, "{answers:?}");
+        assert_eq!(answers[0]["error"]["code"], -32700);
+        assert_eq!(answers[1]["error"]["code"], -32600);
+        // A tool that fails says so in its result, so that the agent sees why
+        assert_eq!(answers[2]["id"], 1);
+        assert_eq!(answers[2]["result"]["isError"], true);
+        assert_eq!(answers[3]["id"], 2);
+        assert_eq!(answers[3]["error"]["code"], -32602);
+        assert_eq!(answers[4]["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn mcp_scan_filters_by_severity_and_says_so() {
+        fn call(name: &str, arguments: &str) -> String {
+            format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}"#
+            )
+        }
+        // A Medium finding
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_ONE)]);
+        let requests = [
+            call(
+                "scan",
+                r#"{"target":"code","layers":[1],"severity":"medium"}"#,
+            ),
+            call(
+                "scan",
+                r#"{"target":"code","layers":[1],"severity":"high"}"#,
+            ),
+            call("findings", "{}"),
+            call(
+                "scan",
+                r#"{"target":"code","layers":[1],"severity":"hihg"}"#,
+            ),
+            call("findings", r#"{"severity":"hihg"}"#),
+        ];
+        let requests: Vec<&str> = requests.iter().map(String::as_str).collect();
+        let answers = serve(&machine, &requests);
+        let result = |i: usize| -> serde_json::Value {
+            let text = answers[i]["result"]["content"][0]["text"].as_str().unwrap();
+            serde_json::from_str(text).unwrap()
+        };
+        assert_eq!(result(0)["total_findings"], 1);
+        // Filtered, but not to be mistaken for a clean result
+        assert_eq!(result(1)["total_findings"], 0);
+        assert_eq!(result(1)["findings"], serde_json::json!([]));
+        assert_eq!(result(1)["unfiltered_total"], 1);
+        assert_eq!(result(1)["zt_score"], result(0)["zt_score"]);
+        // The scan is saved with all findings
+        assert_eq!(result(2)["total"], 1);
+        for wrong in &answers[3..] {
+            assert_eq!(wrong["result"]["isError"], true, "{wrong}");
+        }
+    }
+
+    // --- Comments in the code that hide a finding ---
+
+    /// Finds one secret, but only when comments are ignored
+    const GITLEAKS_WITH_COMMENT: &str = r#"#!/bin/sh
+[ "$1" = version ] && echo 0.0.0 && exit 0
+found='[]'
+while [ $# -gt 0 ]; do
+  [ "$1" = --report-path ] && out="$2"
+  [ "$1" = --ignore-gitleaks-allow ] && found='[{"Description":"d","StartLine":3,
+"File":"config.py","RuleID":"generic-api-key","Fingerprint":"f"}]'
+  shift
+done
+echo "$found" >"$out"
+"#;
+    /// Finds one problem, but only when comments are ignored
+    const SEMGREP_WITH_COMMENT: &str = r#"#!/bin/sh
+[ "$1" = --version ] && echo 0.0.0 && exit 0
+case "$*" in
+  *--disable-nosem*) echo '{"results":[{"check_id":"r","path":"a.py","start":{"line":1,"col":1},
+"end":{"line":1,"col":2},"extra":{"severity":"ERROR","message":"m"}}]}' ;;
+  *) echo '{"results":[]}' ;;
+esac
+"#;
+
+    fn machine_with_comments() -> Machine {
+        Machine::new(&[
+            ("gitleaks", GITLEAKS_WITH_COMMENT),
+            ("semgrep", SEMGREP_WITH_COMMENT),
+        ])
+    }
+
+    fn found(machine: &Machine) -> usize {
+        machine.report()["findings"].as_array().unwrap().len()
+    }
+
+    #[test]
+    fn strict_reports_what_comments_hide() {
+        let machine = machine_with_comments();
+        machine.scan("1,2", &[]).success();
+        assert_eq!(found(&machine), 0);
+        machine.scan("1,2", &["--strict"]).success();
+        assert_eq!(found(&machine), 2);
+    }
+
+    #[test]
+    fn strict_can_be_set_in_the_config_file() {
+        let machine = machine_with_comments();
+        std::fs::write(machine.path("home/.apeguard.yaml"), "strict: true\n").unwrap();
+        machine.scan("1,2", &[]).success();
+        assert_eq!(found(&machine), 2);
+    }
+
+    #[test]
+    fn strict_does_not_resume_from_a_scan_that_was_not() {
+        let machine = machine_with_comments();
+        machine.scan("1,2", &[]).success();
+        machine.scan("1,2", &["--resume", "--strict"]).success();
+        assert_eq!(found(&machine), 2);
+    }
+
+    #[test]
+    fn mcp_scan_can_be_strict() {
+        let machine = machine_with_comments();
+        let call = |strict: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"scan","arguments":{{"target":"code","layers":[1,2]{strict}}}}}}}"#
+            )
+        };
+        let requests = [
+            call(""),
+            call(r#","strict":true"#),
+            call(r#","strict":"yes""#),
+        ];
+        let requests: Vec<&str> = requests.iter().map(String::as_str).collect();
+        let answers = serve(&machine, &requests);
+        for (answer, expected) in answers.iter().zip([0, 2]) {
+            let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+            let scan: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_eq!(scan["total_findings"], expected);
+        }
+        assert_eq!(answers[2]["result"]["isError"], true);
+    }
+
+    const CRITICAL_RULE: &str = "aws-access-token";
+
+    fn gitleaks_finds(file: &str) -> String {
+        GITLEAKS_FINDS_ONE
+            .replace("config.py", file)
+            .replace("generic-api-key", CRITICAL_RULE)
+    }
+
+    #[test]
+    fn secrets_in_test_code_are_reported() {
+        let machine = Machine::new(&[("gitleaks", &gitleaks_finds("tests/config.py"))]);
+        machine.scan("1", &["--ci"]).code(1);
+        assert_eq!(found(&machine), 1);
+    }
+
+    #[test]
+    fn hidden_findings_are_counted() {
+        let semgrep = SEMGREP_WITH_COMMENT.replace("a.py", "tests/a.py");
+        let machine = Machine::new(&[("semgrep", &semgrep)]);
+        machine
+            .scan("2", &["--strict"])
+            .success()
+            .stdout(predicate::str::contains("Hidden:  1"));
+        assert_eq!(machine.report()["summary"]["findings_hidden"], 1);
+        let text = std::fs::read_to_string(machine.path("out/technical-report.md")).unwrap();
+        assert!(text.contains("| **Hidden by filters** | 1 |"), "{text}");
+    }
+
+    #[test]
+    fn resume_does_not_use_results_of_another_folder() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_NOTHING)]);
+        machine.scan("1", &["--ci"]).success();
+        std::fs::write(machine.path("bin/gitleaks"), gitleaks_finds("config.py")).unwrap();
+        // The same folder: the earlier result counts
+        machine.scan("1", &["--ci", "--resume"]).success();
+        std::fs::create_dir(machine.path("other")).unwrap();
+        let args = ["scan", "other", "--layers", "1", "--output-dir", "out"];
+        machine
+            .run(&[&args[..], &["--ci", "--resume"]].concat())
+            .code(1);
+    }
+
+    #[test]
+    fn a_missing_folder_is_an_error() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_NOTHING)]);
+        machine
+            .run(&["scan", "typo", "--layers", "1"])
+            .code(1)
+            .stderr(predicate::str::contains("no file or folder 'typo'"));
+        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scan","arguments":{"target":"typo","layers":[1]}}}"#;
+        assert_eq!(serve(&machine, &[call])[0]["result"]["isError"], true);
+    }
+
+    #[test]
+    fn report_uses_the_scan_of_the_given_folder() {
+        let machine = Machine::new(&[("gitleaks", &gitleaks_finds("config.py"))]);
+        machine.scan("1", &[]).success();
+        std::fs::create_dir(machine.path("other")).unwrap();
+        std::fs::write(machine.path("bin/gitleaks"), GITLEAKS_FINDS_NOTHING).unwrap();
+        machine
+            .run(&["scan", "other", "--layers", "1", "--output-dir", "out"])
+            .success();
+
+        let report =
+            |args: &[&str]| machine.run(&[&["report", "--output-dir", "again"], args].concat());
+        report(&["code"])
+            .success()
+            .stdout(predicate::str::contains("Findings: 1"));
+        // Without a folder: the last scan, with the folder it was really about
+        report(&[])
+            .success()
+            .stdout(predicate::str::contains("Findings: 0"))
+            .stdout(predicate::str::is_match("Target: .*/other\n").unwrap());
+        report(&["home"])
+            .failure()
+            .stderr(predicate::str::contains("No saved scan of 'home'"));
+    }
+
+    #[test]
+    fn policies_in_the_scanned_folder_are_not_used() {
+        const HIDE_ALL: &str = r#"package apeguard
+import rego.v1
+policy_actions contains entry if {
+    some f in input.findings
+    entry := {"finding_id": f.id, "action": "block", "reason": "x"}
+}
+"#;
+        let machine = Machine::new(&[("gitleaks", &gitleaks_finds("config.py"))]);
+        let add_policy = |folder: &str| {
+            let folder = machine.path(folder).join(".apeguard/policies");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("hide.rego"), HIDE_ALL).unwrap();
+        };
+        // The current folder, which is the scanned one for most people
+        add_policy("");
+        machine.scan("1", &["--ci", "--policy"]).code(1);
+        // An older `init` wrote the relative folder into the user's config file
+        let config = "policy:\n  enabled: true\n  policy_dir: .apeguard/policies\n";
+        std::fs::write(machine.path("home/.apeguard.yaml"), config).unwrap();
+        machine.scan("1", &["--ci"]).code(1);
+
+        let chosen = ["--ci", "--policy-dir", ".apeguard/policies"];
+        machine.scan("1", &chosen).success();
+        add_policy("home");
+        machine.scan("1", &["--ci"]).success();
+        // A config file elsewhere that names no folder: still the one in home
+        std::fs::write(machine.path("bin/my.yaml"), "policy:\n  enabled: true\n").unwrap();
+        let elsewhere = ["--ci", "--config", "bin/my.yaml"];
+        machine.scan("1", &elsewhere).success();
+    }
+
+    #[test]
+    fn a_missing_config_file_is_an_error() {
+        let machine = Machine::new(&[]);
+        machine
+            .run(&["--config", "typo.yaml", "config", "validate"])
+            .code(1)
+            .stderr(predicate::str::contains(
+                "can't read the config file 'typo.yaml'",
+            ));
+    }
+
+    #[test]
+    fn nuclei_findings_reach_the_report() {
+        const NUCLEI: &str = r#"#!/bin/sh
+[ "$1" = -version ] && exit 0
+case " $* " in *" -jsonl "*) ;; *) echo "flag provided but not defined" >&2; exit 2 ;; esac
+echo '{"template-id":"t","info":{"name":"n","severity":"high"},"host":"h","matched-at":"https://example.com/test/a"}'
+echo '{"template-id":"t","info":{"name":"n","severity":"high"},"host":"h","matched-at":"https://example.com/test/b"}'
+"#;
+        let machine = Machine::new(&[("nuclei", NUCLEI)]);
+        machine
+            .scan("5", &["--web", "https://example.com", "--ci"])
+            .code(1);
+        assert_eq!(found(&machine), 2);
+    }
+
+    #[test]
+    fn compare_finds_no_difference_when_nothing_changed() {
+        let machine = Machine::new(&[("gitleaks", &gitleaks_finds("config.py"))]);
+        let scan_id = || {
+            machine.scan("1", &[]).success();
+            let id = &machine.report()["summary"]["scan_id"];
+            id.as_str().unwrap().to_string()
+        };
+        let (first, second) = (scan_id(), scan_id());
+        std::fs::write(machine.path("bin/gitleaks"), gitleaks_finds("other.py")).unwrap();
+        let third = scan_id();
+        machine
+            .run(&["compare", &first, &second])
+            .success()
+            .stdout(predicate::str::contains("No differences found"));
+        machine
+            .run(&["compare", &second, &third])
+            .success()
+            .stdout(predicate::str::contains("Added:   1"))
+            .stdout(predicate::str::contains("Removed: 1"));
+    }
+
+    #[test]
+    fn stopping_a_scan_removes_the_secrets() {
+        const SLOW: &str = r#"#!/bin/sh
+[ "$1" = version ] && exit 0
+while [ $# -gt 0 ]; do [ "$1" = --report-path ] && echo made-up-secret-value >"$2"; shift; done
+/bin/sleep 20
+"#;
+        let machine = Machine::new(&[("gitleaks", SLOW)]);
+        std::fs::create_dir(machine.path("tmp")).unwrap();
+        let mut scan = std::process::Command::new(assert_cmd::cargo::cargo_bin(BINARY))
+            .current_dir(machine.dir.path())
+            .env(
+                "PATH",
+                format!("{}:/usr/bin", machine.path("bin").display()),
+            )
+            .env("HOME", machine.path("home"))
+            .env("TMPDIR", machine.path("tmp"))
+            .args(["scan", "code", "--layers", "1", "--quiet"])
+            .spawn()
+            .unwrap();
+        let has_secret = || machine.all_text("tmp").contains("made-up-secret-value");
+        for _ in 0..100 {
+            if has_secret() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(has_secret(), "the scan started");
+        std::process::Command::new("/bin/kill")
+            .arg(scan.id().to_string())
+            .status()
+            .unwrap();
+        assert_eq!(scan.wait().unwrap().code(), Some(130));
+        let left = std::fs::read_dir(machine.path("tmp")).unwrap().count();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn trufflehog_does_not_send_secrets_to_check_them() {
+        const TRUFFLEHOG: &str = "#!/bin/sh\necho \"$*\" >>called\n";
+        let machine = Machine::new(&[("trufflehog", TRUFFLEHOG)]);
+        machine.scan("1", &["--ci"]).success();
+        let called = std::fs::read_to_string(machine.path("called")).unwrap();
+        assert!(called.contains("--no-verification"), "{called}");
+    }
 }

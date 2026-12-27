@@ -98,9 +98,9 @@ impl Scanner for Trivy {
 
     async fn scan_raw(&self, path: &Path) -> Result<Vec<u8>, ScannerError> {
         let scanners = self.mode_flag();
-        let path_str = path.to_string_lossy().to_string();
-        crate::scanner::reject_flag_like_arg(&path_str)
+        crate::scanner::reject_flag_like_arg(&path.to_string_lossy())
             .map_err(|e| ScannerError::InvalidArgument(e.to_string()))?;
+        let path_str = std::path::absolute(path)?.to_string_lossy().to_string();
         let args = [
             "fs",
             "--scanners",
@@ -111,7 +111,9 @@ impl Scanner for Trivy {
             path_str.as_str(),
         ];
 
-        crate::scanner::run_command_with_timeout_lenient(&self.binary, &args, 120).await
+        // Trivy obeys trivy.yaml, .trivyignore and trivy-secret.yaml in the current folder
+        let output = crate::scanner::run_in_empty_folder(&self.binary, &args, 120).await?;
+        crate::scanner::stdout_if_any(output)
     }
 
     fn parse_output(&self, raw: &[u8]) -> Result<Vec<CanonicalFinding>, ScannerError> {

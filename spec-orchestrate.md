@@ -31,7 +31,7 @@ scoring → STRIDE → report generation. It also holds `ScanArgs` (pipeline arg
 ## Boundary
 
 - **Allowed deps:** `cli`, `config`, `cache`, `chain`, `dedup`, `filter`, `find`,
-  `grade`, `llm`, `normalize`, `policy`, `reachability`, `report`, `scanner` (all 13
+  `grade`, `llm`, `normalize`, `policy`, `reachability`, `report`, `scanner` (all 14
   impls), `score`, `stride`, `tokio`, `futures`, `sha2`, `chrono`, `serde_json`,
   `std::fs`, `tracing`.
 - **Forbidden reaches:** must not be imported by `main.rs` for anything other than
@@ -39,12 +39,18 @@ scoring → STRIDE → report generation. It also holds `ScanArgs` (pipeline arg
 
 ## Pipeline invariants
 
-- Scanners run in parallel via `futures::future::join_all`.
+- Scanners run in parallel via `futures::future::join_all`, at most 8 at a time.
+- `scanners_used` holds only scanners that completed; the others go to `scanners_not_run` with a reason.
+- The Zero Trust score is left out of reports when `has_unchecked_area` is true.
 - `found_findings.jsonl` is TRUNCATED at scan start when NOT resuming (stale entries
   from an earlier run would otherwise cause a later `--resume` to skip unrelated
   scanners). Every scanner result (complete / not-installed / error) is appended as a
   status line, and each finding is appended as a `"status": "finding"` line so
   `--resume` can reload results for skipped scanners via `load_previous_findings`.
+- Its first line (`"status": "scan"`) holds the target, website, images and `strict`. `--resume` only uses the
+  file when these are the same (`is_same_scan`), and otherwise starts fresh. A scanner that ran several times
+  (one per image) counts as completed only when no run failed.
+- A target that doesn't exist is an error, because some scanners report nothing for it.
 - ZT scorecard is computed **before** the severity filter (reflects full findings).
 - Grade-rejected findings are dropped AFTER grading (post-grade pass) — before the
   ZT scorecard, severity filter, and fail-on check.

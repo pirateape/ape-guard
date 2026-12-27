@@ -28,9 +28,9 @@
 //     Ok(canonical)
 // }
 // ```
-use crate::find::{CanonicalFinding, ScannerType};
+use crate::find::{CanonicalFinding, Confidence, FindingLocation, ScannerType, Severity};
 use async_trait::async_trait;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Check if a binary exists on the system PATH
@@ -76,6 +76,177 @@ pub fn reject_flag_like_arg(arg: &str) -> anyhow::Result<&str> {
     Ok(arg)
 }
 
+/// All files below a folder that `wanted` accepts, in a fixed order. Doesn't
+/// follow links and leaves out `.git` and `node_modules`. A folder that can't be
+/// read is an error, because leaving it out would look like a clean result.
+pub fn files_below(
+    root: &Path,
+    wanted: &(dyn Fn(&Path) -> bool + Sync),
+) -> std::io::Result<Vec<PathBuf>> {
+    if root.is_file() {
+        return Ok(if wanted(root) {
+            vec![root.to_path_buf()]
+        } else {
+            vec![]
+        });
+    }
+    let mut files = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
+                if entry.file_name() != ".git" && entry.file_name() != "node_modules" {
+                    folders.push(path);
+                }
+            } else if kind.is_file() && wanted(&path) {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// A finding with only the required fields, for checks that are built in
+pub fn new_finding(
+    prefix: &str,
+    index: usize,
+    scanner: ScannerType,
+    rule_id: &str,
+    severity: Severity,
+    file: &Path,
+) -> CanonicalFinding {
+    CanonicalFinding {
+        id: generate_finding_id(prefix, index),
+        scanner,
+        scanner_version: None,
+        rule_id: rule_id.to_string(),
+        severity,
+        confidence: Confidence::Firm,
+        title: String::new(),
+        description: String::new(),
+        location: FindingLocation {
+            file: file.to_path_buf(),
+            line: None,
+            column: None,
+            commit: None,
+            author: None,
+            snippet: None,
+        },
+        cwe: None,
+        cvss: None,
+        remediation: None,
+        fix_effort: None,
+        evidence: None,
+        tags: vec![],
+        zt_pillars: vec![],
+        cross_refs: vec![],
+        grade: None,
+        risk_score: None,
+        reachable: None,
+    }
+}
+
+/// Raw output of a built-in check: its findings as JSON
+pub fn encode_findings(findings: &[CanonicalFinding]) -> Result<Vec<u8>, ScannerError> {
+    serde_json::to_vec(findings).map_err(|e| ScannerError::ParseFailed(e.to_string()))
+}
+
+/// Reads what `encode_findings` wrote
+pub fn decode_findings(raw: &[u8]) -> Result<Vec<CanonicalFinding>, ScannerError> {
+    serde_json::from_slice(raw).map_err(|e| ScannerError::ParseFailed(e.to_string()))
+}
+
+/// A new empty folder that only this user can read. It is removed, with what
+/// was put in it, when this value is dropped.
+pub struct TempFolder(PathBuf);
+
+/// The folders that exist now, for when the program is stopped
+static TEMP_FOLDERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+impl TempFolder {
+    pub fn new() -> std::io::Result<Self> {
+        let path = std::env::temp_dir().join(format!("apeguard-{}", uuid::Uuid::new_v4()));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&path)?;
+        if let Ok(mut folders) = TEMP_FOLDERS.lock() {
+            folders.push(path.clone());
+        }
+        Ok(Self(path))
+    }
+
+    /// Remove every folder that is still in use, right before the program exits
+    pub fn remove_all() {
+        if let Ok(folders) = TEMP_FOLDERS.lock() {
+            for folder in folders.iter() {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempFolder {
+    fn drop(&mut self) {
+        // Doesn't follow links, so only what is in the folder itself is removed
+        let _ = std::fs::remove_dir_all(&self.0);
+        if let Ok(mut folders) = TEMP_FOLDERS.lock() {
+            folders.retain(|folder| *folder != self.0);
+        }
+    }
+}
+
+/// Run a scanner in an empty folder.
+///
+/// Trivy, Syft and Checkov obey settings files in the current folder, which is
+/// often the scanned one. The scanned code must not decide what is reported.
+/// Paths in `args` have to be absolute.
+pub async fn run_in_empty_folder(
+    binary: &str,
+    args: &[&str],
+    timeout_secs: u64,
+) -> Result<std::process::Output, ScannerError> {
+    let program = which::which(binary).map_err(|_| ScannerError::NotFound(binary.to_string()))?;
+    let empty = TempFolder::new()?;
+    let command = tokio::process::Command::new(program)
+        .args(args)
+        .current_dir(empty.path())
+        .kill_on_drop(true)
+        .output();
+    tokio::time::timeout(Duration::from_secs(timeout_secs), command)
+        .await
+        .map_err(|_| ScannerError::Timeout(timeout_secs))?
+        .map_err(ScannerError::Io)
+}
+
+/// The stdout of a command that succeeded
+pub fn stdout_on_success(output: std::process::Output) -> Result<Vec<u8>, ScannerError> {
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(ScannerError::ExecutionFailed(stderr.trim().to_string()))
+    }
+}
+
+/// The stdout of a command that may exit with an error when it finds something.
+/// Without any output, such an exit is a failure.
+pub fn stdout_if_any(output: std::process::Output) -> Result<Vec<u8>, ScannerError> {
+    if is_empty_output(&output.stdout) {
+        stdout_on_success(output)
+    } else {
+        Ok(output.stdout)
+    }
+}
+
 /// Run a command with a timeout, returning its stdout on success
 pub async fn run_command_with_timeout(
     binary: &str,
@@ -92,14 +263,7 @@ pub async fn run_command_with_timeout(
 
     let timeout_dur = Duration::from_secs(timeout_secs);
     match tokio::time::timeout(timeout_dur, cmd).await {
-        Ok(Ok(output)) => {
-            if output.status.success() {
-                Ok(output.stdout)
-            } else {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                Err(ScannerError::ExecutionFailed(stderr.trim().to_string()))
-            }
-        }
+        Ok(Ok(output)) => stdout_on_success(output),
         Ok(Err(e)) => Err(ScannerError::Io(e)),
         Err(_) => Err(ScannerError::Timeout(timeout_secs)),
     }
@@ -107,7 +271,7 @@ pub async fn run_command_with_timeout(
 
 /// Run a command with a timeout, returning stdout even on non-zero exit.
 ///
-/// Some scanners (Semgrep, Trivy) emit findings to stdout and exit with code 1
+/// Some scanners (Semgrep) emit findings to stdout and exit with code 1
 /// when issues are found. We still want to capture that output rather than
 /// treating it as a failed execution. A non-zero exit without any output is a
 /// failure: the scanner reported nothing because it didn't work.
@@ -125,11 +289,7 @@ pub async fn run_command_with_timeout_lenient(
 
     let timeout_dur = Duration::from_secs(timeout_secs);
     match tokio::time::timeout(timeout_dur, cmd).await {
-        Ok(Ok(output)) if !output.status.success() && is_empty_output(&output.stdout) => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            Err(ScannerError::ExecutionFailed(stderr.trim().to_string()))
-        }
-        Ok(Ok(output)) => Ok(output.stdout),
+        Ok(Ok(output)) => stdout_if_any(output),
         Ok(Err(e)) => Err(ScannerError::Io(e)),
         Err(_) => Err(ScannerError::Timeout(timeout_secs)),
     }

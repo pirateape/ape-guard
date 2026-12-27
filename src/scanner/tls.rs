@@ -1,24 +1,21 @@
 // Layer 12: TLS Certificate Scanner
-// Scans for expired certs, shadow SSL, and CT log anomalies
-// Uses openssl, certutil, or ct-portal when available
+// Finds certificate files in the scanned folder and checks when they expire
 use super::{Scanner, ScannerError};
-use crate::find::{CanonicalFinding, Confidence, FindingLocation, ScannerType, Severity};
-use crate::scanner::generate_finding_id;
+use crate::find::{CanonicalFinding, ScannerType, Severity};
+use crate::scanner::{encode_findings, files_below, new_finding};
 use async_trait::async_trait;
+use chrono::{DateTime, NaiveDateTime, Utc};
 use std::path::Path;
+use std::process::Stdio;
+use tokio::io::AsyncWriteExt;
 
-#[derive(Debug)]
-pub struct TlsScanner {
-    cert_paths: Vec<String>,
-}
+const EXTENSIONS: &[&str] = &["pem", "crt", "cer", "der"];
+const PEM_BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+const PEM_END: &str = "-----END CERTIFICATE-----";
+const EXPIRES_SOON_DAYS: i64 = 30;
 
-impl TlsScanner {
-    pub fn new(cert_paths: &[&str]) -> Self {
-        Self {
-            cert_paths: cert_paths.iter().map(|s| s.to_string()).collect(),
-        }
-    }
-}
+#[derive(Debug, Default)]
+pub struct TlsScanner;
 
 #[async_trait]
 impl Scanner for TlsScanner {
@@ -31,295 +28,168 @@ impl Scanner for TlsScanner {
     }
 
     async fn check_installed(&self) -> Result<bool, ScannerError> {
-        Ok(crate::scanner::binary_exists("openssl") || crate::scanner::binary_exists("certutil"))
+        Ok(crate::scanner::binary_exists("openssl"))
     }
 
     async fn version(&self) -> Result<String, ScannerError> {
-        let output = tokio::process::Command::new("openssl")
-            .arg("version")
-            .output()
-            .await
-            .ok()
-            .filter(|o| o.status.success());
-
-        if let Some(output) = output {
-            return Ok(String::from_utf8_lossy(&output.stdout).trim().to_string());
-        }
-
-        let output = tokio::process::Command::new("certutil")
-            .arg("-version")
-            .output()
-            .await
-            .ok()
-            .filter(|o| o.status.success());
-
-        match output {
-            Some(o) => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
-            None => Ok("unknown (manual scan available)".to_string()),
-        }
+        let raw = super::run_command_with_timeout("openssl", &["version"], 10).await?;
+        Ok(String::from_utf8_lossy(&raw).trim().to_string())
     }
 
-    async fn scan_raw(&self, _path: &Path) -> Result<Vec<u8>, ScannerError> {
-        if crate::scanner::binary_exists("openssl") {
-            let mut findings = String::new();
-            for cert_path in &self.cert_paths {
-                crate::scanner::reject_flag_like_arg(cert_path)
-                    .map_err(|e| ScannerError::InvalidArgument(e.to_string()))?;
-                let output = tokio::process::Command::new("openssl")
-                    .args(["x509", "-in", cert_path, "-noout", "-dates", "-subject"])
-                    .output()
-                    .await
-                    .ok();
-
-                match output {
-                    Some(o) if o.status.success() => {
-                        let out_str = String::from_utf8_lossy(&o.stdout);
-                        findings.push_str(&format!("=== {} ===\n{}\n", cert_path, out_str));
-                        if out_str.contains("expire") {
-                            findings.push_str(&format!("⚠️ EXPIRING/EXPIRED: {}\n", cert_path));
-                        }
-                    }
-                    _ => {
-                        findings.push_str(&format!(
-                            "⚠️ ERROR: {} (file not found or invalid)\n",
-                            cert_path
-                        ));
-                    }
+    async fn scan_raw(&self, path: &Path) -> Result<Vec<u8>, ScannerError> {
+        let files = files_below(path, &|file| {
+            file.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| EXTENSIONS.contains(&e.to_lowercase().as_str()))
+        })?;
+        let now = Utc::now();
+        let mut findings = Vec::new();
+        for file in files {
+            let content = std::fs::read(&file)?;
+            for (line, certificate, format) in certificates(&content) {
+                let expires = expiry(&certificate, format).await?;
+                if let Some(mut finding) = check(expires, now, findings.len(), &file) {
+                    finding.location.line = line;
+                    findings.push(finding);
                 }
             }
-            if findings.is_empty() {
-                findings.push_str("OK: No TLS certificates scanned\n");
-            }
-            Ok(findings.into_bytes())
-        } else {
-            // Manual inspection fallback
-            let mut findings = String::new();
-            for cert_path in &self.cert_paths {
-                if std::fs::metadata(cert_path).is_ok() {
-                    findings.push_str(&format!(
-                        "⚠️ CERT FOUND: {} (requires openssl to verify)\n",
-                        cert_path
-                    ));
-                } else {
-                    findings.push_str(&format!("⚠️ NOT FOUND: {}\n", cert_path));
-                }
-            }
-            if findings.is_empty() {
-                findings.push_str("OK: No TLS certificates found\n");
-            }
-            Ok(findings.into_bytes())
         }
+        encode_findings(&findings)
     }
 
     fn parse_output(&self, raw: &[u8]) -> Result<Vec<CanonicalFinding>, ScannerError> {
-        let output = String::from_utf8_lossy(raw);
-        let mut findings = Vec::new();
-
-        // Check for openssl output with dates
-        if output.contains("notBefore") || output.contains("notAfter") {
-            for (i, cert_path) in self.cert_paths.iter().enumerate() {
-                if output.contains(cert_path)
-                    && (output.contains("expire")
-                        || output.contains("EXPIRING")
-                        || output.contains("EXPIRED"))
-                {
-                    findings.push(CanonicalFinding {
-                        id: generate_finding_id("AG-TLS", i),
-                        scanner: ScannerType::TlsCertificate,
-                        scanner_version: None,
-                        rule_id: "TLS001".to_string(),
-                        severity: Severity::Critical,
-                        confidence: Confidence::Firm,
-                        title: format!("TLS Certificate expired/expiring: {}", cert_path),
-                        description: format!("Certificate expired or expiring: {}", cert_path),
-                        location: FindingLocation {
-                            file: std::path::PathBuf::from(cert_path),
-                            line: Some((i + 1) as u32),
-                            column: None,
-                            commit: None,
-                            author: None,
-                            snippet: None,
-                        },
-                        cwe: None,
-                        cvss: None,
-                        remediation: Some("Renew certificate, enable auto-renewal".to_string()),
-                        fix_effort: None,
-                        evidence: Some(output.clone().to_string()),
-                        tags: vec![
-                            "tls".to_string(),
-                            "certificate".to_string(),
-                            "security".to_string(),
-                        ],
-                        zt_pillars: vec![],
-                        cross_refs: vec![],
-                        grade: None,
-                        risk_score: None,
-                        reachable: None,
-                    });
-                }
-            }
-        } else {
-            // Parse manual inspection output
-            for (i, line) in output.lines().enumerate() {
-                let (sev, title) = if line.contains("EXPIRING") || line.contains("EXPIRED") {
-                    (Severity::Critical, "Certificate expired or expiring")
-                } else if line.contains("CERT FOUND") {
-                    (Severity::Medium, "Certificate requires verification")
-                } else if line.contains("NOT FOUND") {
-                    (Severity::Low, "Certificate file not found")
-                } else {
-                    continue;
-                };
-
-                let detail = line.trim_start_matches("⚠️ ").trim();
-                let detail = if detail.is_empty() { "unknown" } else { detail };
-
-                findings.push(CanonicalFinding {
-                    id: generate_finding_id("AG-TLS", findings.len()),
-                    scanner: ScannerType::TlsCertificate,
-                    scanner_version: None,
-                    rule_id: if line.contains("EXPIRING") || line.contains("EXPIRED") {
-                        "TLS001".to_string()
-                    } else if line.contains("CERT FOUND") {
-                        "TLS002".to_string()
-                    } else {
-                        "TLS003".to_string()
-                    },
-                    severity: sev,
-                    confidence: Confidence::Firm,
-                    title: format!("TLS Certificate: {}", title),
-                    description: format!("{}: {}", title, detail),
-                    location: FindingLocation {
-                        file: std::path::PathBuf::from(self.cert_paths[0].clone()),
-                        line: Some((i + 1) as u32),
-                        column: None,
-                        commit: None,
-                        author: None,
-                        snippet: None,
-                    },
-                    cwe: None,
-                    cvss: None,
-                    remediation: if line.contains("EXPIRING") || line.contains("EXPIRED") {
-                        Some("Renew certificate, enable auto-renewal".to_string())
-                    } else if line.contains("NOT FOUND") {
-                        Some("Verify certificate path is correct".to_string())
-                    } else {
-                        Some("Run openssl x509 -in <cert> -noout -dates to verify".to_string())
-                    },
-                    fix_effort: None,
-                    evidence: Some(detail.to_string()),
-                    tags: vec![
-                        "tls".to_string(),
-                        "certificate".to_string(),
-                        "security".to_string(),
-                    ],
-                    zt_pillars: vec![],
-                    cross_refs: vec![],
-                    grade: None,
-                    risk_score: None,
-                    reachable: None,
-                });
-            }
-        }
-
-        Ok(findings)
+        super::decode_findings(raw)
     }
 
     fn install_hint(&self) -> &'static str {
-        "Install openssl: `brew install openssl` (or certutil: `brew install certutil`)"
+        "Install openssl: `brew install openssl` or `apt install openssl`"
     }
+}
+
+/// The certificates in a file with their line and format. A PEM file can hold
+/// several, or none at all when it is a key.
+fn certificates(content: &[u8]) -> Vec<(Option<u32>, Vec<u8>, &'static str)> {
+    let text = String::from_utf8_lossy(content);
+    if !text.contains("-----BEGIN ") {
+        return vec![(None, content.to_vec(), "DER")];
+    }
+    text.match_indices(PEM_BEGIN)
+        .map(|(start, _)| {
+            let rest = &text[start..];
+            let end = rest.find(PEM_END).map_or(rest.len(), |e| e + PEM_END.len());
+            let line = text[..start].matches('\n').count() + 1;
+            let pem = format!("{}\n", &rest[..end]);
+            (u32::try_from(line).ok(), pem.into_bytes(), "PEM")
+        })
+        .collect()
+}
+
+/// When a certificate expires, or `None` if openssl can't read it
+async fn expiry(certificate: &[u8], format: &str) -> Result<Option<DateTime<Utc>>, ScannerError> {
+    let run = async {
+        let mut child = tokio::process::Command::new("openssl")
+            .args(["x509", "-inform", format, "-noout", "-enddate"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            // openssl may stop reading early; its exit status tells the result
+            let _ = stdin.write_all(certificate).await;
+        }
+        child.wait_with_output().await
+    };
+    let output = tokio::time::timeout(std::time::Duration::from_secs(10), run)
+        .await
+        .map_err(|_| ScannerError::Timeout(10))??;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    Ok(parse_enddate(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Reads openssl's `notAfter=Jan  1 10:57:32 2027 GMT`
+fn parse_enddate(output: &str) -> Option<DateTime<Utc>> {
+    let date = output
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("notAfter="))?;
+    NaiveDateTime::parse_from_str(date.trim(), "%b %e %H:%M:%S %Y GMT")
+        .ok()
+        .map(|d| d.and_utc())
+}
+
+fn check(
+    expires: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    index: usize,
+    file: &Path,
+) -> Option<CanonicalFinding> {
+    let (rule, severity, title, description, fix) = match expires {
+        // Reported, because skipping it would make the result look clean
+        None => (
+            "TLS-UNREADABLE",
+            Severity::Low,
+            "could not be read",
+            "openssl can't read this certificate, so it wasn't checked".to_string(),
+            "Replace the file if it is damaged",
+        ),
+        Some(date) if date <= now => (
+            "TLS-EXPIRED",
+            Severity::High,
+            "expired",
+            format!("The certificate expired on {}", date.format("%Y-%m-%d")),
+            "Renew the certificate, or delete it if it isn't used",
+        ),
+        Some(date) if date <= now + chrono::Duration::days(EXPIRES_SOON_DAYS) => (
+            "TLS-EXPIRING",
+            Severity::Medium,
+            "expires soon",
+            format!("The certificate expires on {}", date.format("%Y-%m-%d")),
+            "Renew the certificate",
+        ),
+        Some(_) => return None,
+    };
+    let mut finding = new_finding(
+        "AG-TLS",
+        index,
+        ScannerType::TlsCertificate,
+        rule,
+        severity,
+        file,
+    );
+    finding.title = format!("TLS certificate {title}");
+    finding.description = description;
+    finding.remediation = Some(fix.to_string());
+    finding.tags = vec!["tls".to_string(), "certificate".to_string()];
+    Some(finding)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn test_tls_scanner_name() {
-        let scanner = TlsScanner::new(&["/etc/ssl/certs/cert.pem"]);
-        assert_eq!(scanner.name(), "tls-audit");
+    fn expiry_decides_the_finding() {
+        let now = parse_enddate("notAfter=Jan  1 10:57:32 2027 GMT\n").unwrap();
+        let rule = |days: i64| {
+            let date = Some(now + chrono::Duration::days(days));
+            check(date, now, 0, Path::new("a.pem")).map(|f| f.rule_id)
+        };
+        assert_eq!(rule(-1).as_deref(), Some("TLS-EXPIRED"));
+        assert_eq!(rule(0).as_deref(), Some("TLS-EXPIRED"));
+        assert_eq!(rule(30).as_deref(), Some("TLS-EXPIRING"));
+        assert_eq!(rule(31), None);
+        assert!(check(None, now, 0, Path::new("a.pem")).is_some());
     }
 
     #[test]
-    fn test_tls_scanner_type() {
-        let scanner = TlsScanner::new(&["/etc/ssl/certs/cert.pem"]);
-        assert_eq!(scanner.scanner_type(), ScannerType::TlsCertificate);
-    }
-
-    #[tokio::test]
-    async fn test_tls_scanner_installed() {
-        let scanner = TlsScanner::new(&["/etc/ssl/certs/cert.pem"]);
-        assert!(scanner.check_installed().await.is_ok());
-    }
-
-    #[test]
-    fn test_parse_output_manual_inspection() {
-        let scanner = TlsScanner::new(&["/etc/ssl/certs/cert.pem"]);
-        let raw = b"CERT FOUND: /etc/ssl/certs/cert.pem (requires openssl to verify)\nNOT FOUND: /etc/ssl/certs/missing.pem\n";
-        let result = scanner.parse_output(raw);
-        assert!(result.is_ok());
-        let findings = result.expect("tls test: scan should succeed");
-        assert!(!findings.is_empty());
-    }
-
-    #[test]
-    fn test_parse_output_empty_input() {
-        let scanner = TlsScanner::new(&["/etc/ssl/certs/cert.pem"]);
-        let result = scanner.parse_output(b"");
-        assert!(result.is_ok());
-        let findings = result.expect("tls test: empty parse should succeed");
-        assert!(findings.is_empty());
-    }
-
-    #[test]
-    fn test_parse_output_expired_path() {
-        let scanner = TlsScanner::new(&["/etc/ssl/certs/cert.pem"]);
-        let raw = b"EXPIRED: cert.pem";
-        let result = scanner.parse_output(raw);
-        assert!(result.is_ok());
-        let findings = result.expect("tls test: EXPIRED parse should succeed");
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].rule_id, "TLS001");
-    }
-
-    #[test]
-    fn test_parse_output_cert_found_path() {
-        let scanner = TlsScanner::new(&["/etc/ssl/certs/cert.pem"]);
-        let raw = b"\xe2\x9a\xa0\xef\xb8\x8f CERT FOUND: cert.pem (requires openssl to verify)";
-        let result = scanner.parse_output(raw);
-        assert!(result.is_ok());
-        let findings = result.expect("tls test: CERT FOUND parse should succeed");
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].rule_id, "TLS002");
-    }
-
-    #[test]
-    fn test_parse_output_not_found_path() {
-        let scanner = TlsScanner::new(&["/etc/ssl/certs/cert.pem"]);
-        let raw = b"NOT FOUND: missing.pem";
-        let result = scanner.parse_output(raw);
-        assert!(result.is_ok());
-        let findings = result.expect("tls test: NOT FOUND parse should succeed");
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].rule_id, "TLS003");
-    }
-
-    #[test]
-    fn test_parse_output_ok_response() {
-        let scanner = TlsScanner::new(&["/etc/ssl/certs/cert.pem"]);
-        let raw = b"OK: No TLS certificates scanned";
-        let result = scanner.parse_output(raw);
-        assert!(result.is_ok());
-        let findings = result.expect("tls test: OK parse should succeed");
-        assert!(findings.is_empty());
-    }
-
-    #[test]
-    fn test_parse_output_no_relevant_lines() {
-        let scanner = TlsScanner::new(&["/etc/ssl/certs/cert.pem"]);
-        let raw = b"=== cert.pem ===\nnotBefore=Jan 1\nnotAfter=Dec 31";
-        let result = scanner.parse_output(raw);
-        assert!(result.is_ok());
-        let findings = result.expect("tls test: irrelevant parse should succeed");
-        assert!(findings.is_empty());
+    fn finds_every_certificate_in_a_file() {
+        let pem = format!("{PEM_BEGIN}\nA\n{PEM_END}\n");
+        let found = certificates(format!("{pem}{pem}").as_bytes());
+        let lines: Vec<_> = found.iter().map(|c| c.0).collect();
+        assert_eq!(lines, [Some(1), Some(4)]);
+        assert!(certificates(b"-----BEGIN PRIVATE KEY-----").is_empty());
+        assert_eq!(certificates(&[0x30, 0x82])[0].2, "DER");
     }
 }

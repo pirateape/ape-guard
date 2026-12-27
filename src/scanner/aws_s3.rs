@@ -1,24 +1,20 @@
 // Layer 11: AWS S3 Bucket Permission Scanner
-// Scans for publicly accessible S3 buckets and misconfigured permissions
-// Uses AWS CLI, Prowler, or S3audit when available
+// Checks which buckets of the AWS account are public. It uses the AWS CLI with
+// the user's own credentials and only reads. The scanned folder plays no part:
+// buckets defined in Terraform files are covered by layers 6 and 10.
 use super::{Scanner, ScannerError};
-use crate::find::{CanonicalFinding, Confidence, FindingLocation, ScannerType, Severity};
-use crate::scanner::generate_finding_id;
+use crate::find::{CanonicalFinding, ScannerType, Severity};
+use crate::scanner::{encode_findings, new_finding, run_command_with_timeout};
 use async_trait::async_trait;
+use futures::StreamExt;
+use serde_json::Value;
 use std::path::Path;
 
-#[derive(Debug)]
-pub struct AwsS3Scanner {
-    config_path: String,
-}
+const TIMEOUT_SECS: u64 = 60;
+const MAX_CONCURRENT_BUCKETS: usize = 8;
 
-impl AwsS3Scanner {
-    pub fn new(config_path: &str) -> Self {
-        Self {
-            config_path: config_path.to_string(),
-        }
-    }
-}
+#[derive(Debug, Default)]
+pub struct AwsS3Scanner;
 
 #[async_trait]
 impl Scanner for AwsS3Scanner {
@@ -31,183 +27,74 @@ impl Scanner for AwsS3Scanner {
     }
 
     async fn check_installed(&self) -> Result<bool, ScannerError> {
-        Ok(crate::scanner::binary_exists("aws") || crate::scanner::binary_exists("prowler"))
+        Ok(crate::scanner::binary_exists("aws"))
     }
 
     async fn version(&self) -> Result<String, ScannerError> {
-        let output = tokio::process::Command::new("aws")
-            .arg("--version")
-            .output()
-            .await
-            .ok()
-            .filter(|o| o.status.success());
-
-        if let Some(output) = output {
-            return Ok(String::from_utf8_lossy(&output.stdout).trim().to_string());
-        }
-
-        let output = tokio::process::Command::new("prowler")
-            .arg("--version")
-            .output()
-            .await
-            .ok()
-            .filter(|o| o.status.success());
-
-        match output {
-            Some(o) => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
-            None => Ok("unknown (manual scan available)".to_string()),
-        }
+        let raw = run_command_with_timeout("aws", &["--version"], 10).await?;
+        Ok(String::from_utf8_lossy(&raw).trim().to_string())
     }
 
     async fn scan_raw(&self, _path: &Path) -> Result<Vec<u8>, ScannerError> {
-        crate::scanner::reject_flag_like_arg(&self.config_path)
-            .map_err(|e| ScannerError::InvalidArgument(e.to_string()))?;
-        if crate::scanner::binary_exists("aws") && std::env::var("AWS_ACCESS_KEY_ID").is_ok() {
-            super::run_command_with_timeout("aws", &["s3api", "list-buckets"], 60).await
-        } else {
-            let mut findings = String::new();
-            let aws_config = std::path::Path::new(&self.config_path);
-            if aws_config.is_file() {
-                if let Ok(content) = std::fs::read_to_string(aws_config) {
-                    if content.contains("\"Principal\" : \"*\"")
-                        || content.contains("\"Principal\":\"*\"")
-                    {
-                        findings.push_str("PUBLIC S3 BUCKET: Bucket with public access policy\n");
-                    }
-                    if content.contains("BucketEncryption") && content.contains("Status: Disabled")
-                    {
-                        findings.push_str("MISSING ENCRYPTION: S3 bucket encryption disabled\n");
-                    }
+        let list = s3api(&["list-buckets"]).await?;
+        let buckets: Vec<String> = list["Buckets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|b| b["Name"].as_str().map(String::from))
+            .collect();
+
+        let results: Vec<(String, Result<bool, ScannerError>)> = futures::stream::iter(buckets)
+            .map(|bucket| async move {
+                let public = is_public(&bucket).await;
+                (bucket, public)
+            })
+            .buffered(MAX_CONCURRENT_BUCKETS)
+            .collect()
+            .await;
+
+        let total = results.len();
+        let mut unchecked = 0;
+        let mut findings = Vec::new();
+        for (bucket, result) in results {
+            match result {
+                Ok(false) => {}
+                Ok(true) => findings.push(bucket_finding(
+                    findings.len(),
+                    &bucket,
+                    "AWS-S3-PUBLIC",
+                    Severity::Critical,
+                    "is public",
+                    "The bucket's policy or access list gives everyone access. A block on the \
+                     whole AWS account can still prevent it, which isn't checked",
+                    "Turn on Block Public Access for the bucket",
+                )),
+                Err(e) => {
+                    tracing::warn!("aws-s3-audit: could not check bucket {}: {}", bucket, e);
+                    unchecked += 1;
+                    findings.push(bucket_finding(
+                        findings.len(),
+                        &bucket,
+                        "AWS-S3-UNCHECKED",
+                        Severity::Low,
+                        "could not be checked",
+                        "The AWS credentials can't read this bucket's access settings",
+                        "Allow s3:GetBucketPublicAccessBlock, s3:GetBucketPolicyStatus and \
+                         s3:GetBucketAcl",
+                    ));
                 }
             }
-            if findings.is_empty() {
-                findings.push_str("OK: No public S3 buckets or encryption issues detected\n");
-            }
-            Ok(findings.into_bytes())
         }
+        if total > 0 && unchecked == total {
+            return Err(ScannerError::ExecutionFailed(
+                "none of the buckets could be checked".to_string(),
+            ));
+        }
+        encode_findings(&findings)
     }
 
     fn parse_output(&self, raw: &[u8]) -> Result<Vec<CanonicalFinding>, ScannerError> {
-        let output = String::from_utf8_lossy(raw);
-        let mut findings = Vec::new();
-
-        // Parse AWS CLI JSON output if available
-        if output.contains("Buckets") {
-            if let Ok(json) = serde_json::from_str::<serde_json::Value>(output.trim()) {
-                if let Some(buckets) = json.get("Buckets").and_then(|v| v.as_array()) {
-                    for (i, bucket) in buckets.iter().enumerate() {
-                        let name = bucket
-                            .get("Name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("unknown");
-                        let last_modified = bucket
-                            .get("LastModified")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("unknown");
-
-                        findings.push(CanonicalFinding {
-                            id: generate_finding_id("AG-S3", i),
-                            scanner: ScannerType::AwsS3,
-                            scanner_version: None,
-                            rule_id: "AWS001".to_string(),
-                            severity: Severity::Medium,
-                            confidence: Confidence::Firm,
-                            title: format!("S3 Bucket: {}", name),
-                            description: format!(
-                                "S3 bucket: {} (last modified: {})",
-                                name, last_modified
-                            ),
-                            location: FindingLocation {
-                                file: std::path::PathBuf::from(self.config_path.clone()),
-                                line: None,
-                                column: None,
-                                commit: None,
-                                author: None,
-                                snippet: None,
-                            },
-                            cwe: None,
-                            cvss: None,
-                            remediation: Some(
-                                "Check bucket policy for public access, enable encryption"
-                                    .to_string(),
-                            ),
-                            fix_effort: None,
-                            evidence: Some(format!(
-                                "Bucket: {}, Modified: {}",
-                                name, last_modified
-                            )),
-                            tags: vec![
-                                "aws".to_string(),
-                                "s3".to_string(),
-                                "misconfig".to_string(),
-                            ],
-                            zt_pillars: vec![],
-                            cross_refs: vec![],
-                            grade: None,
-                            risk_score: None,
-                            reachable: None,
-                        });
-                    }
-                }
-            }
-        } else {
-            // Parse manual inspection output
-            for (i, line) in output.lines().enumerate() {
-                let (sev, title, prefix_len) = if line.contains("PUBLIC S3 BUCKET") {
-                    (Severity::Critical, "Public S3 bucket detected", 18)
-                } else if line.contains("MISSING ENCRYPTION") {
-                    (Severity::High, "S3 bucket encryption disabled", 20)
-                } else {
-                    continue;
-                };
-
-                let detail = if line.len() > prefix_len + 1 {
-                    line[prefix_len + 1..].trim()
-                } else {
-                    "unknown"
-                };
-
-                findings.push(CanonicalFinding {
-                    id: generate_finding_id("AG-S3", findings.len()),
-                    scanner: ScannerType::AwsS3,
-                    scanner_version: None,
-                    rule_id: if line.contains("PUBLIC S3 BUCKET") {
-                        "AWS001".to_string()
-                    } else {
-                        "AWS002".to_string()
-                    },
-                    severity: sev,
-                    confidence: Confidence::Firm,
-                    title: format!("AWS S3: {}", title),
-                    description: format!("{}: {}", title, detail),
-                    location: FindingLocation {
-                        file: std::path::PathBuf::from(self.config_path.clone()),
-                        line: Some((i + 1) as u32),
-                        column: None,
-                        commit: None,
-                        author: None,
-                        snippet: None,
-                    },
-                    cwe: None,
-                    cvss: None,
-                    remediation: if line.contains("PUBLIC S3 BUCKET") {
-                        Some("Restrict bucket policy, remove public access".to_string())
-                    } else {
-                        Some("Enable server-side encryption (SSE-S3 or SSE-KMS)".to_string())
-                    },
-                    fix_effort: None,
-                    evidence: Some(detail.to_string()),
-                    tags: vec!["aws".to_string(), "s3".to_string(), "misconfig".to_string()],
-                    zt_pillars: vec![],
-                    cross_refs: vec![],
-                    grade: None,
-                    risk_score: None,
-                    reachable: None,
-                });
-            }
-        }
-
-        Ok(findings)
+        super::decode_findings(raw)
     }
 
     fn install_hint(&self) -> &'static str {
@@ -215,74 +102,104 @@ impl Scanner for AwsS3Scanner {
     }
 }
 
+async fn s3api(args: &[&str]) -> Result<Value, ScannerError> {
+    let mut all = vec!["s3api"];
+    all.extend(args);
+    all.extend(["--output", "json"]);
+    let raw = run_command_with_timeout("aws", &all, TIMEOUT_SECS).await?;
+    serde_json::from_slice(&raw).map_err(|e| ScannerError::ParseFailed(e.to_string()))
+}
+
+/// Like `s3api`, but `None` when AWS says that the bucket has no such setting
+async fn bucket_setting(
+    command: &str,
+    bucket: &str,
+    missing: &str,
+) -> Result<Option<Value>, ScannerError> {
+    match s3api(&[command, "--bucket", bucket]).await {
+        Ok(value) => Ok(Some(value)),
+        Err(ScannerError::ExecutionFailed(e)) if e.contains(missing) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+async fn is_public(bucket: &str) -> Result<bool, ScannerError> {
+    let block = bucket_setting(
+        "get-public-access-block",
+        bucket,
+        "NoSuchPublicAccessBlockConfiguration",
+    )
+    .await?
+    .unwrap_or_default();
+    let block = &block["PublicAccessBlockConfiguration"];
+
+    if block["RestrictPublicBuckets"] != true {
+        let status =
+            bucket_setting("get-bucket-policy-status", bucket, "NoSuchBucketPolicy").await?;
+        if status.is_some_and(|s| s["PolicyStatus"]["IsPublic"] == true) {
+            return Ok(true);
+        }
+    }
+    if block["IgnorePublicAcls"] != true {
+        return Ok(acl_is_public(
+            &s3api(&["get-bucket-acl", "--bucket", bucket]).await?,
+        ));
+    }
+    Ok(false)
+}
+
+/// Whether an access list includes everyone, or everyone with an AWS account
+fn acl_is_public(acl: &Value) -> bool {
+    acl["Grants"].as_array().into_iter().flatten().any(|g| {
+        g["Grantee"]["URI"].as_str().is_some_and(|uri| {
+            uri.ends_with("/global/AllUsers") || uri.ends_with("/global/AuthenticatedUsers")
+        })
+    })
+}
+
+fn bucket_finding(
+    index: usize,
+    bucket: &str,
+    rule: &str,
+    severity: Severity,
+    title: &str,
+    description: &str,
+    fix: &str,
+) -> CanonicalFinding {
+    // Without slashes and dots, so that the path filters for test and vendor
+    // files don't drop a bucket called `my.test.bucket`. The title has the name.
+    let location = format!("s3:{}", bucket.replace('.', ":"));
+    let mut finding = new_finding(
+        "AG-S3",
+        index,
+        ScannerType::AwsS3,
+        rule,
+        severity,
+        Path::new(&location),
+    );
+    finding.title = format!("S3 bucket {bucket} {title}");
+    finding.description = description.to_string();
+    finding.remediation = Some(fix.to_string());
+    finding.tags = vec!["aws".to_string(), "s3".to_string(), "misconfig".to_string()];
+    finding
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn test_aws_s3_scanner_name() {
-        let scanner = AwsS3Scanner::new("test.json");
-        assert_eq!(scanner.name(), "aws-s3-audit");
-    }
+    use serde_json::json;
 
     #[test]
-    fn test_aws_s3_scanner_type() {
-        let scanner = AwsS3Scanner::new("test.json");
-        assert_eq!(scanner.scanner_type(), ScannerType::AwsS3);
-    }
-
-    #[tokio::test]
-    async fn test_aws_s3_scanner_installed() {
-        let scanner = AwsS3Scanner::new("test.json");
-        assert!(scanner.check_installed().await.is_ok());
-    }
-
-    #[test]
-    fn test_parse_output_manual_inspection() {
-        let scanner = AwsS3Scanner::new("test.json");
-        let raw = b"PUBLIC S3 BUCKET: Bucket with public access policy\nMISSING ENCRYPTION: S3 bucket encryption disabled\n";
-        let result = scanner.parse_output(raw);
-        assert!(result.is_ok());
-        let findings = result.expect("aws_s3 test: scan should succeed");
-        assert!(!findings.is_empty());
-    }
-
-    #[test]
-    fn test_parse_output_empty_input() {
-        let scanner = AwsS3Scanner::new("test.json");
-        let result = scanner.parse_output(b"");
-        assert!(result.is_ok());
-        let findings = result.expect("aws_s3 test: empty parse should succeed");
-        assert!(findings.is_empty());
-    }
-
-    #[test]
-    fn test_parse_output_ok_response() {
-        let scanner = AwsS3Scanner::new("test.json");
-        let raw = b"OK: No public S3 buckets or encryption issues detected";
-        let result = scanner.parse_output(raw);
-        assert!(result.is_ok());
-        let findings = result.expect("aws_s3 test: OK parse should succeed");
-        assert!(findings.is_empty());
-    }
-
-    #[test]
-    fn test_parse_output_aws_cli_json() {
-        let scanner = AwsS3Scanner::new("test.json");
-        let raw = br#"{"Buckets":[{"Name":"my-bucket","LastModified":"2026-01-01"}]}"#;
-        let result = scanner.parse_output(raw);
-        assert!(result.is_ok());
-        let findings = result.expect("aws_s3 test: JSON parse should succeed");
-        assert!(!findings.is_empty());
-        assert_eq!(findings[0].rule_id, "AWS001");
-    }
-
-    #[test]
-    fn test_parse_output_no_relevant_lines() {
-        let scanner = AwsS3Scanner::new("test.json");
-        let raw = b"some random log line\nanother line\n";
-        let result = scanner.parse_output(raw);
-        assert!(result.is_ok());
-        let findings = result.expect("aws_s3 test: irrelevant parse should succeed");
-        assert!(findings.is_empty());
+    fn only_grants_to_everyone_are_public() {
+        let acl = |uri: &str| json!({"Grants": [{"Grantee": {"Type": "Group", "URI": uri}}]});
+        let groups = "http://acs.amazonaws.com/groups";
+        assert!(acl_is_public(&acl(&format!("{groups}/global/AllUsers"))));
+        assert!(acl_is_public(&acl(&format!(
+            "{groups}/global/AuthenticatedUsers"
+        ))));
+        assert!(!acl_is_public(&acl(&format!("{groups}/s3/LogDelivery"))));
+        assert!(!acl_is_public(
+            &json!({"Grants": [{"Grantee": {"Type": "CanonicalUser", "ID": "1"}}]})
+        ));
     }
 }

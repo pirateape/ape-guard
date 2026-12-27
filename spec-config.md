@@ -16,10 +16,11 @@ tags: []
 ## Responsibility
 
 `src/config.rs` loads and merges configuration from **defaults → file → environment → CLI
-flags**. The `Config` struct holds: `layers`, `severity`, `binaries` (scanner paths),
+flags**. The file is `--config`, or else the first of `~/.apeguard.yaml`,
+`~/.apeguard/config.yaml` and `~/.config/apeguard/config.yaml`. The `Config` struct holds: `layers`, `severity`, `strict`, `binaries` (scanner paths),
 `cache`, `report`, `llm`, `context_drift`, `filters` (false-positive suppression),
 `reachability`, `stride`, `policy`, and `output_dir`. `load()` merges defaults with
-`.apeguard.yaml` (auto-discovered or `--config`), `APEGUARD_*` env vars, and CLI overrides.
+that file, `APEGUARD_*` env vars, and CLI overrides.
 `generate_init()` writes a default `.apeguard.yaml`. Sub-structs: `ScannerBinaries`,
 `CacheConfig` (with `store_findings` flag), `ReportConfig`, `FilterConfig`,
 `ContextDriftConfig`.
@@ -28,13 +29,22 @@ flags**. The `Config` struct holds: `layers`, `severity`, `binaries` (scanner pa
 
 - **Allowed deps:** `cli`, `llm::{LlmConfig}`, `reachability::{ReachabilityConfig}`,
   `stride::{StrideConfig}`, `policy::{PolicyConfig}`, `serde`, `std::path::PathBuf`,
-  `tempfile` (tests), `anyhow`, `serde_yaml`.
+  `tempfile` (tests), `anyhow`, `serde_yaml_ng`.
 - **Forbidden reaches:** must not import `orchestrate`, `scanner`, `report`, `main`.
   `filter.rs` reads `config::FilterConfig` (read-only direction).
 
 ## Invariants
 
 - Merge precedence: defaults < file < env < CLI.
+- `scan` and `report` read layers, severity, report settings and output_dir from `Config` only. The
+  accessors `severity_filter()`, `output_formats()` and `report_types()` reject wrong values.
+- A `--config` file that can't be read is an error.
+- A relative `policy.policy_dir` starts at the config file's folder, or else at the home folder. Without a home
+  folder it is empty, so only the built-in rules are used.
+- `strict` is on when the file or `--strict` says so; nothing switches it off again.
+- `--context-drift` or `context_drift.enabled` adds layer 8.
+- A config file in the scanned folder is never loaded, only warned about: `binaries.*` would let a
+  repository run its own programs.
 - Empty `layers` in an overlay does **not** override existing layers (defensive merge).
 - `store_findings` defaults `true`; set `false` to store only scan metadata (report/compare
   depend on stored findings).

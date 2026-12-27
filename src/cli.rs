@@ -41,8 +41,10 @@ pub enum Command {
         /// Target directory or repository
         path: Option<String>,
 
-        /// Scanner layers to run (1=secrets, 2=SAST, 3=SCA, 4=container, 5=DAST, 6=IaC Checkov, 7=SBOM Syft)
-        #[arg(long, value_delimiter = ',', default_value = "1,2,3,4")]
+        /// Scanner layers to run (1=secrets, 2=SAST, 3=SCA, 4=container, 5=DAST,
+        /// 6=IaC Checkov, 7=SBOM Syft, 8=context drift, 9=MCP, 10=Terraform,
+        /// 11=AWS S3, 12=TLS) [default: from config, or 1,2,3,4]
+        #[arg(long, value_delimiter = ',')]
         layers: Vec<u8>,
 
         /// Web target URL (enables DAST)
@@ -53,20 +55,25 @@ pub enum Command {
         #[arg(long)]
         container: Vec<String>,
 
-        /// Minimum severity (info, low, medium, high, critical)
-        #[arg(long, default_value = "all")]
-        severity: SeverityFilter,
+        /// Minimum severity [default: from config, or all]
+        #[arg(long)]
+        severity: Option<SeverityFilter>,
+
+        /// Also report secrets and code problems that a comment in the code excludes
+        /// (`gitleaks:allow`, `nosemgrep`), for code you don't trust
+        #[arg(long)]
+        strict: bool,
 
         /// Force full re-scan
         #[arg(long)]
         no_cache: bool,
 
-        /// Output formats
-        #[arg(long, value_delimiter = ',', default_value = "md")]
+        /// Output formats [default: from config, or md]
+        #[arg(long, value_delimiter = ',')]
         format: Vec<OutputFormat>,
 
-        /// Report types
-        #[arg(long, value_delimiter = ',', default_value = "tech,exec,roadmap")]
+        /// Report types [default: from config, or tech,exec,roadmap]
+        #[arg(long, value_delimiter = ',')]
         reports: Vec<ReportType>,
 
         /// Exit code behavior
@@ -82,7 +89,7 @@ pub enum Command {
         grade: bool,
 
         /// Enable context drift detection — verifies AGENTS.md/CLAUDE.md/.cursor/rules
-        /// claims against the actual codebase (Layer 8)
+        /// claims against the actual codebase (adds layer 8)
         #[arg(long)]
         context_drift: bool,
 
@@ -95,13 +102,13 @@ pub enum Command {
         #[arg(long)]
         policy: bool,
 
-        /// Directory containing .rego policy files (default: .apeguard/policies)
+        /// Directory containing .rego policy files (default: ~/.apeguard/policies)
         #[arg(long)]
         policy_dir: Option<String>,
 
-        /// Output directory
-        #[arg(long, default_value = ".apeguard/reports")]
-        output_dir: String,
+        /// Output directory [default: from config, or .apeguard/reports]
+        #[arg(long)]
+        output_dir: Option<String>,
     },
 
     /// Regenerate reports from cached scan
@@ -113,17 +120,17 @@ pub enum Command {
         #[arg(long)]
         snapshot: Option<String>,
 
-        /// Output formats
-        #[arg(long, value_delimiter = ',', default_value = "md")]
+        /// Output formats [default: from config, or md]
+        #[arg(long, value_delimiter = ',')]
         format: Vec<OutputFormat>,
 
-        /// Report types
-        #[arg(long, value_delimiter = ',', default_value = "tech,exec,roadmap")]
+        /// Report types [default: from config, or tech,exec,roadmap]
+        #[arg(long, value_delimiter = ',')]
         reports: Vec<ReportType>,
 
-        /// Output directory
-        #[arg(long, default_value = ".apeguard/reports")]
-        output_dir: String,
+        /// Output directory [default: from config, or .apeguard/reports]
+        #[arg(long)]
+        output_dir: Option<String>,
     },
 
     /// Compare two scan snapshots
@@ -182,12 +189,6 @@ pub enum CacheSubcommand {
     Stats,
     /// Prune old cache entries
     Prune,
-}
-
-impl Command {
-    pub fn is_scan(&self) -> bool {
-        matches!(self, Command::Scan { .. })
-    }
 }
 
 #[derive(Debug, Clone, ValueEnum)]

@@ -17,7 +17,7 @@ tags: []
 
 `src/llm.rs` feeds findings into a local Ollama model to generate concise remediation (<200
 chars). `LlmConfig { endpoint (default http://localhost:11434), model (default codellama),
-enabled }`. `enhance_remediations` skips findings with existing remediation > 40 chars,
+enabled (default false) }`. `enhance_remediations` skips findings with existing remediation > 40 chars,
 pings Ollama, and applies `guardrail_check` to each response before storing. `call_ollama`
 retries 3× with exponential backoff. `guardrail_check` rejects instruction-injection
 markers, dangerous commands, and pipe-to-shell patterns (shared pattern with `grade.rs`).

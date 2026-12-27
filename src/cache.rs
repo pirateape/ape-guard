@@ -118,20 +118,24 @@ impl ScanCache {
         }
     }
 
-    /// Get findings for the most recent scan
+    /// Get findings for the most recent scan, of the given target or else of any
     pub fn get_latest_scan_findings(
         &self,
+        target: Option<&str>,
     ) -> anyhow::Result<Option<(String, Vec<CanonicalFinding>)>> {
         if !self.enabled {
             return Ok(None);
         }
 
         let mut stmt = self.conn.prepare(
-            "SELECT scan_id, findings_snapshot, started_at FROM scan_history ORDER BY started_at DESC LIMIT 1",
+            "SELECT scan_id, findings_snapshot, started_at FROM scan_history
+             WHERE ?1 IS NULL OR target = ?1 ORDER BY started_at DESC LIMIT 1",
         )?;
 
         let result: Option<(String, String, String)> = stmt
-            .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .query_row(params![target.map(full_target)], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
             .ok();
 
         match result {
@@ -342,7 +346,7 @@ impl ScanCache {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 input.scan_id,
-                input.target,
+                full_target(input.target),
                 input.started_at,
                 input.completed_at,
                 input.total_findings,
@@ -423,6 +427,13 @@ impl ScanRecord {
             .as_ref()
             .is_some_and(|not_run| !has_unchecked_area(&self.completed_scanners(), not_run))
     }
+}
+
+/// The full path of a target, because `.` is another folder in every folder
+pub fn full_target(target: &str) -> String {
+    std::fs::canonicalize(target)
+        .or_else(|_| std::path::absolute(target))
+        .map_or_else(|_| target.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
 fn parse_not_run(json: Option<String>) -> Option<Vec<ScannerNotRun>> {
@@ -619,7 +630,7 @@ mod tests {
 
         // All query methods should return None when disabled
         assert!(cache.get_scan_findings("any-scan").unwrap().is_none());
-        assert!(cache.get_latest_scan_findings().unwrap().is_none());
+        assert!(cache.get_latest_scan_findings(None).unwrap().is_none());
         assert!(cache.get_latest_scan_record().unwrap().is_none());
 
         // record_scan on disabled cache should be a no-op
@@ -779,7 +790,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("failed to create temp dir for cache test");
         let cache = ScanCache::open(tmp.path()).expect("cache test: failed to open cache");
 
-        assert!(cache.get_latest_scan_findings().unwrap().is_none());
+        assert!(cache.get_latest_scan_findings(None).unwrap().is_none());
     }
 
     #[test]
@@ -803,7 +814,7 @@ mod tests {
             .expect("cache test: insert");
 
         let by_id = cache.get_scan_findings("old").unwrap().unwrap();
-        let (_, latest) = cache.get_latest_scan_findings().unwrap().unwrap();
+        let (_, latest) = cache.get_latest_scan_findings(None).unwrap().unwrap();
         for findings in [by_id, latest] {
             let text = serde_json::to_string(&findings).unwrap();
             assert!(!text.contains("made-up-value"), "{text}");

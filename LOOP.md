@@ -9,14 +9,14 @@ This file documents how ApeGuard is operated with loop engineering patterns.
 - Cadence: 1d weekdays (08:00 local via macOS launchd)
 - Skill: `loop-triage` (auto-discovered from `~/.agents/skills/loop-triage/`)
 - State: `STATE.md` at repo root (updated every run; human reviews weekly)
-- Phase: **Report-only**. Human reviews and decides actions. No auto-fix in week 1–2.
+- Phase: **Report-only**. Human reviews and decides actions. No auto-fix.
 - Handoff: Design decisions, refactors (P5-A through P5-F), new scanner layers, release prep.
 
-### Dependency Sweeper (L2 — patch-only, future)
+### Dependency Sweeper (L1 — report-only; L2 patch-only is planned)
 
-- Cadence: 6h–1d (planned for week 3+)
-- Skill: `minimal-fix` + `loop-verifier`
-- Scope: patch-version CVE fixes only for first 30 days; human gate on majors and denylisted crates
+- Cadence: weekly, Mondays 09:30 local via macOS launchd (L2 plan: 6h–1d)
+- Skill: `dependency-sweeper` (L2 adds `minimal-fix` + `loop-verifier`)
+- L2 scope: patch-version CVE fixes only for first 30 days; human gate on majors and denylisted crates
 - Verifier: `cargo test + cargo clippy -D warnings + cargo fmt --check` in isolated worktree
 - Denylist: `Cargo.toml` major bumps, `deny.toml` changes, `Cargo.lock` manual edits
 
@@ -70,7 +70,7 @@ State files must stay separated — one section per loop in `STATE.md`, or one `
 
 ```bash
 # Manually trigger a triage run (before scheduling is set up)
-cd /Users/pirateape/Documents/src/ApeGuard
+cd ~/Documents/src/projects/ApeGuard
 opencode run \
   "Run the loop-triage skill. Read STATE.md first. Append high-priority items under High Priority and Watch List. Update Last run timestamp. Do not edit source code. End with a 5-line summary." \
   --title "Daily triage — ApeGuard"

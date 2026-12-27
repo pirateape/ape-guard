@@ -15,6 +15,7 @@ RUN cargo build --release --locked 2>/dev/null || true
 RUN rm -rf src
 
 COPY src/ src/
+COPY policies/ policies/
 RUN touch src/main.rs && cargo build --release --locked
 
 # =============================================================================
@@ -67,7 +68,7 @@ RUN ARCH=${TARGETARCH:-amd64} && \
     rm -f "${TARBALL}" "trivy_${TRIVY_VERSION}_checksums.txt"
 
 # Install Semgrep (Layer 2) — pinned version in virtualenv to avoid PEP 668 conflicts
-ARG SEMGREP_VERSION=1.110.0
+ARG SEMGREP_VERSION=1.188.0
 RUN python3 -m venv /opt/semgrep && \
     /opt/semgrep/bin/pip install --no-cache-dir "semgrep==${SEMGREP_VERSION}" && \
     ln -sf /opt/semgrep/bin/semgrep /usr/local/bin/semgrep

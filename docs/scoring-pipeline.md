@@ -13,7 +13,8 @@ tags: [design-doc, scoring-pipeline]
 
 # Option D: Multi-Agent Scoring Pipeline
 
-> Status: **Design Phase** | Priority: Medium | Depends on: Option C (grade engine) OR standalone
+> Status: **Implemented** in `src/score.rs`. Scoring always runs, so there is no `--score` flag. This is the original
+> design and differs from the code in places; [spec-score.md](../spec-score.md) describes the current behavior.
 
 ## Motivation
 

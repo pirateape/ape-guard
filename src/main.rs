@@ -63,6 +63,8 @@ fn install_signal_handler() {
         }
 
         cleanup_child_processes();
+        // `exit` doesn't drop values, so their folders would stay, with secrets in them
+        scanner::TempFolder::remove_all();
         std::process::exit(130);
     });
 }
@@ -106,18 +108,12 @@ async fn main() -> anyhow::Result<()> {
     match &args.command {
         cli::Command::Scan {
             path,
-            layers,
-            severity,
-            output_dir,
             no_cache,
-            format,
             web,
             container,
             fail_on,
-            reports,
             resume,
             grade,
-            context_drift,
             stride,
             policy,
             policy_dir,
@@ -132,20 +128,19 @@ async fn main() -> anyhow::Result<()> {
             };
             let scan_args = orchestrate::ScanArgs {
                 target: &target,
-                layers,
-                severity,
+                layers: &cfg.layers,
+                severity: &cfg.severity_filter()?,
                 fail_on: effective_fail_on,
-                output_dir,
+                output_dir: &cfg.output_dir,
                 no_cache: *no_cache,
                 quiet: args.quiet,
                 ci: args.ci,
-                formats: format.clone(),
+                formats: cfg.output_formats()?,
                 web_target: web.clone(),
                 containers: container.clone(),
-                report_types: reports.clone(),
+                report_types: cfg.report_types()?,
                 resume: *resume,
                 grade: *grade,
-                context_drift: *context_drift,
                 stride: *stride,
                 policy: *policy,
                 policy_dir: policy_dir.clone(),
@@ -189,24 +184,8 @@ async fn main() -> anyhow::Result<()> {
                 std::process::exit(EXIT_INCOMPLETE);
             }
         }
-        cli::Command::Report {
-            path,
-            snapshot,
-            output_dir,
-            format,
-            reports,
-        } => {
-            let target = path.clone().unwrap_or_else(|| ".".to_string());
-            run_report(
-                &target,
-                snapshot.as_deref(),
-                output_dir,
-                &cfg,
-                args.quiet,
-                reports,
-                format,
-            )
-            .await?;
+        cli::Command::Report { path, snapshot, .. } => {
+            run_report(path.as_deref(), snapshot.as_deref(), &cfg, args.quiet).await?;
         }
         cli::Command::Compare { a, b, format } => {
             run_compare(a, b, format, &cfg, args.quiet).await?;
@@ -240,17 +219,16 @@ const EXIT_INCOMPLETE: i32 = 2;
 
 /// Regenerate reports from cached scan
 async fn run_report(
-    target: &str,
+    path: Option<&str>,
     snapshot: Option<&str>,
-    output_dir: &str,
     cfg: &config::Config,
     quiet: bool,
-    selected_reports: &[cli::ReportType],
-    formats: &[cli::OutputFormat],
 ) -> anyhow::Result<()> {
     tracing::info!("Report regeneration from cache: snapshot={:?}", snapshot);
 
-    let output_path = PathBuf::from(output_dir);
+    let selected_reports = cfg.report_types()?;
+    let formats = cfg.output_formats()?;
+    let output_path = cfg.output_dir.clone();
     std::fs::create_dir_all(&output_path)?;
 
     // Open cache
@@ -263,26 +241,25 @@ async fn run_report(
     };
 
     // Load findings from cache
-    let (scan_id, findings) = if let Some(snap) = snapshot {
-        if snap == "latest" || snap == "last" {
-            // Load latest scan
-            let (sid, findings) = cache.get_latest_scan_findings()?.ok_or_else(|| {
-                anyhow::anyhow!("No cached scans found. Run `apeguard scan` first.")
-            })?;
-            (sid, findings)
-        } else {
-            // Load specific snapshot by ID
-            let findings = cache
-                .get_scan_findings(snap)?
-                .ok_or_else(|| anyhow::anyhow!("Scan snapshot '{}' not found in cache", snap))?;
-            (snap.to_string(), findings)
+    let (scan_id, findings) = match snapshot {
+        None | Some("latest" | "last") => {
+            cache
+                .get_latest_scan_findings(path)?
+                .ok_or_else(|| match path {
+                    Some(path) => anyhow::anyhow!(
+                        "No saved scan of '{path}' found. Run `apeguard scan {path}` first."
+                    ),
+                    None => {
+                        anyhow::anyhow!("No cached scans found. Run `apeguard scan` first.")
+                    }
+                })?
         }
-    } else {
-        // Load latest scan
-        let (sid, findings) = cache
-            .get_latest_scan_findings()?
-            .ok_or_else(|| anyhow::anyhow!("No cached scans found. Run `apeguard scan` first."))?;
-        (sid, findings)
+        Some(id) => {
+            let findings = cache
+                .get_scan_findings(id)?
+                .ok_or_else(|| anyhow::anyhow!("Scan snapshot '{}' not found in cache", id))?;
+            (id.to_string(), findings)
+        }
     };
 
     // Get scan record metadata for the requested snapshot (not the latest,
@@ -290,6 +267,8 @@ async fn run_report(
     let scan_record = cache
         .get_scan_record(Some(&scan_id))?
         .ok_or_else(|| anyhow::anyhow!("Scan record '{}' not found in cache.", scan_id))?;
+    // What was scanned, which isn't always the folder this runs in
+    let target = scan_record.target.as_str();
 
     // Rebuild scan summary
     let mut by_sev = find::FindingsBySeverity {
@@ -332,6 +311,7 @@ async fn run_report(
         findings_by_severity: by_sev,
         scanners_used: scan_record.completed_scanners(),
         scanners_not_run: scan_record.scanners_not_run.clone().unwrap_or_default(),
+        findings_hidden: None,
         zt_scorecard: scan_record.can_be_scored().then(|| zt_scorecard.clone()),
         attack_chains,
     };
@@ -470,10 +450,13 @@ async fn run_compare(
     // Build lookup maps for comparison
     use std::collections::HashMap;
 
-    let map_a: HashMap<&str, &find::CanonicalFinding> =
-        findings_a.iter().map(|f| (f.id.as_str(), f)).collect();
-    let map_b: HashMap<&str, &find::CanonicalFinding> =
-        findings_b.iter().map(|f| (f.id.as_str(), f)).collect();
+    // Every scan gives its findings new ids, so those can't tell what is the same
+    fn key(f: &find::CanonicalFinding) -> (String, &str, &std::path::Path, Option<u32>) {
+        let place = &f.location;
+        (f.scanner.to_string(), &f.rule_id, &place.file, place.line)
+    }
+    let map_a: HashMap<_, _> = findings_a.iter().map(|f| (key(f), f)).collect();
+    let map_b: HashMap<_, _> = findings_b.iter().map(|f| (key(f), f)).collect();
 
     // Find added, removed, and changed findings
     let mut added = Vec::new();
@@ -481,7 +464,7 @@ async fn run_compare(
     let mut severity_changed = Vec::new();
 
     for f in &findings_b {
-        match map_a.get(f.id.as_str()) {
+        match map_a.get(&key(f)) {
             None => added.push(f),
             Some(old) if old.severity != f.severity => severity_changed.push((old, f)),
             Some(_) => {} // Unchanged
@@ -489,7 +472,7 @@ async fn run_compare(
     }
 
     for f in &findings_a {
-        if !map_b.contains_key(f.id.as_str()) {
+        if !map_b.contains_key(&key(f)) {
             removed.push(f);
         }
     }
@@ -754,15 +737,19 @@ fn handle_config(
 ) -> anyhow::Result<()> {
     match subcommand {
         Some(cli::ConfigSubcommand::Validate) => {
+            cfg.severity_filter()?;
+            cfg.output_formats()?;
+            cfg.report_types()?;
             println!("Config valid: {:?}", cfg);
             Ok(())
         }
         Some(cli::ConfigSubcommand::Paths) => {
             println!("Config search paths:");
-            println!("  1. .apeguard.yaml (current dir)");
-            println!("  2. .apeguard/config.yaml");
-            println!("  3. apeguard.yaml");
-            println!("  4. APEGUARD_* environment variables");
+            println!("  1. The file given with --config");
+            println!("  2. ~/.apeguard.yaml");
+            println!("  3. ~/.apeguard/config.yaml");
+            println!("  4. ~/.config/apeguard/config.yaml");
+            println!("The first one found is used. APEGUARD_* environment variables and command-line options override it.");
             Ok(())
         }
         None => {

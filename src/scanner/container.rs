@@ -60,7 +60,9 @@ impl Scanner for ContainerScanner {
             .map_err(|e| ScannerError::InvalidArgument(e.to_string()))?;
 
         let args = ["image", self.image.as_str(), "--format", "json", "--quiet"];
-        crate::scanner::run_command_with_timeout(&self.binary, &args, 120).await
+        // Trivy obeys trivy.yaml and .trivyignore in the current folder
+        let output = crate::scanner::run_in_empty_folder(&self.binary, &args, 120).await?;
+        crate::scanner::stdout_on_success(output)
     }
 
     fn parse_output(&self, raw: &[u8]) -> Result<Vec<CanonicalFinding>, ScannerError> {

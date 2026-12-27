@@ -61,11 +61,12 @@ impl Scanner for DastScanner {
         let args = [
             "-target",
             self.target.as_str(),
-            "-json",
+            "-jsonl",
             "-silent",
             "-no-color",
         ];
-        crate::scanner::run_command_with_timeout(&self.binary, &args, 120).await
+        // All templates take more than 5 minutes, even for a single page on this machine
+        crate::scanner::run_command_with_timeout(&self.binary, &args, 1800).await
     }
 
     fn parse_output(&self, raw: &[u8]) -> Result<Vec<CanonicalFinding>, ScannerError> {
@@ -75,61 +76,40 @@ impl Scanner for DastScanner {
 
 impl DastScanner {
     fn parse_nuclei_json(&self, raw: &[u8]) -> Result<Vec<CanonicalFinding>, ScannerError> {
+        // A line without these names is an error: reading on without them would
+        // lose what was found.
         #[derive(Deserialize)]
-        #[expect(dead_code)] // P3/P4: NucleiResult fields from nuclei JSON; not all fields consumed yet
+        #[serde(rename_all = "kebab-case")]
         struct NucleiResult {
-            #[serde(default)]
             template_id: String,
-            #[serde(default)]
-            template_name: Option<String>,
-            #[serde(default)]
-            name: Option<String>,
-            #[serde(default)]
-            info: Option<NucleiInfo>,
-            #[serde(default)]
-            host: String,
-            #[serde(default)]
+            /// Which of the template's checks matched, such as one missing header
+            matcher_name: Option<String>,
+            info: NucleiInfo,
+            /// The address with the problem. Left out for some protocols.
             matched_at: Option<String>,
             #[serde(default)]
-            severity: Option<String>,
-            #[serde(default)]
-            description: Option<String>,
-            #[serde(default)]
-            remediation: Option<String>,
-            #[serde(default)]
-            cwe: Option<String>,
-            #[serde(default)]
-            cvss_score: Option<f64>,
-            #[serde(default)]
-            tags: Option<Vec<String>>,
+            host: String,
         }
 
         #[derive(Deserialize)]
         struct NucleiInfo {
-            #[serde(default)]
-            name: Option<String>,
-            #[serde(default)]
-            severity: Option<String>,
-            #[serde(default)]
+            name: String,
+            severity: String,
             description: Option<String>,
-            #[serde(default)]
             remediation: Option<String>,
-            #[serde(default)]
-            cwe: Option<Vec<String>>,
-            #[serde(default)]
-            cvss: Option<NucleiCvss>,
+            classification: Option<NucleiClassification>,
         }
 
         #[derive(Deserialize)]
-        struct NucleiCvss {
-            #[serde(default)]
-            score: Option<f64>,
+        #[serde(rename_all = "kebab-case")]
+        struct NucleiClassification {
+            cwe_id: Option<Vec<String>>,
+            cvss_score: Option<f32>,
         }
 
         // Nuclei outputs one JSON object per line (JSON Lines format)
         let body = String::from_utf8_lossy(raw);
         let mut findings = Vec::new();
-        let mut idx = 0u32;
 
         for line in body.lines() {
             let line = line.trim();
@@ -137,95 +117,48 @@ impl DastScanner {
                 continue;
             }
 
-            let result: NucleiResult = match serde_json::from_str(line) {
-                Ok(r) => r,
-                Err(e) => {
-                    // Skip malformed lines
-                    tracing::debug!("Nuclei JSON parse error: {}", e);
-                    continue;
-                }
-            };
+            let result: NucleiResult =
+                serde_json::from_str(line).map_err(|e| ScannerError::ParseFailed(e.to_string()))?;
 
-            idx += 1;
-
-            // Determine severity from info block or top-level
-            let severity_str = result
-                .info
-                .as_ref()
-                .and_then(|i| i.severity.as_deref())
-                .or(result.severity.as_deref())
-                .unwrap_or("info");
-
-            let sev = match severity_str.to_lowercase().as_str() {
+            let sev = match result.info.severity.to_lowercase().as_str() {
                 "critical" => Severity::Critical,
                 "high" => Severity::High,
                 "medium" => Severity::Medium,
                 "low" => Severity::Low,
                 _ => Severity::Info,
             };
-
-            // Determine title from info block or top-level
-            let title = result
-                .info
-                .as_ref()
-                .and_then(|i| i.name.as_deref())
-                .or(result.name.as_deref())
-                .unwrap_or(&result.template_id)
-                .to_string();
-
-            // Determine description
-            let description = result
-                .info
-                .as_ref()
-                .and_then(|i| i.description.as_deref())
-                .or(result.description.as_deref())
-                .unwrap_or("")
-                .to_string();
-
-            // Determine remediation
-            let remediation = result
-                .info
-                .as_ref()
-                .and_then(|i| i.remediation.as_deref())
-                .or(result.remediation.as_deref())
-                .map(|s| s.to_string());
-
-            // Determine CWE
-            let cwe = result
-                .info
-                .as_ref()
-                .and_then(|i| i.cwe.as_ref())
-                .and_then(|v| v.first().cloned())
-                .or(result.cwe.clone());
-
-            // Determine CVSS
-            let cvss = result
-                .info
-                .as_ref()
-                .and_then(|i| i.cvss.as_ref())
-                .and_then(|c| c.score)
-                .or(result.cvss_score);
+            let (cwe, cvss) = match result.info.classification {
+                Some(c) => (
+                    c.cwe_id.and_then(|ids| ids.into_iter().next()),
+                    c.cvss_score,
+                ),
+                None => (None, None),
+            };
 
             findings.push(CanonicalFinding {
-                id: generate_finding_id("AG-DS", idx as usize),
+                id: generate_finding_id("AG-DS", findings.len()),
                 scanner: ScannerType::Nuclei,
                 scanner_version: None,
-                rule_id: result.template_id.clone(),
+                // As Nuclei prints it. Without the matcher, these look like duplicates.
+                rule_id: match result.matcher_name {
+                    Some(matcher) => format!("{}:{matcher}", result.template_id),
+                    None => result.template_id.clone(),
+                },
                 severity: sev,
                 confidence: Confidence::Certain,
-                title,
-                description,
+                title: result.info.name,
+                description: result.info.description.unwrap_or_default(),
                 location: FindingLocation {
-                    file: std::path::PathBuf::from(&result.host),
+                    file: result.matched_at.unwrap_or(result.host).into(),
                     line: None,
                     column: None,
                     commit: None,
                     author: None,
-                    snippet: result.matched_at,
+                    snippet: None,
                 },
-                cwe,
-                cvss: cvss.map(|s| s as f32),
-                remediation,
+                cwe: cwe.map(|id| id.to_uppercase()),
+                cvss,
+                remediation: result.info.remediation,
                 fix_effort: None,
                 evidence: None,
                 tags: vec!["dast".to_string(), result.template_id],
@@ -245,72 +178,38 @@ impl DastScanner {
 mod tests {
     use super::*;
 
+    /// Written by Nuclei 3.11.1, without the request and response
+    const REAL_LINE: &str = r#"{"template-id":"sample-check","info":{"name":"Sample","author":["x"],"tags":null,"severity":"high","classification":{"cve-id":null,"cwe-id":["cwe-200"],"cvss-score":7.5}},"type":"http","host":"127.0.0.1","port":"8765","scheme":"http","url":"http://127.0.0.1:8765","matched-at":"http://127.0.0.1:8765/admin","ip":"127.0.0.1","matcher-status":true}"#;
+
+    fn parse(output: &str) -> Result<Vec<CanonicalFinding>, ScannerError> {
+        DastScanner::new("https://example.com").parse_output(output.as_bytes())
+    }
+
     #[test]
-    fn test_parse_nuclei_json_real_fixture() {
-        // Nuclei outputs one JSON object per line (JSON Lines)
-        let jsonl = r#"{"template_id":"cves/2024/CVE-2024-1234","host":"https://example.com","matched_at":"https://example.com/admin","severity":"critical","info":{"name":"SQL Injection in /admin","severity":"critical","description":"The /admin endpoint is vulnerable to SQL injection","remediation":"Use parameterized queries","cwe":["CWE-89"],"cvss":{"score":9.8}},"tags":["sqli","cve"]}
-{"template_id":"technologies/tech-detect","host":"https://example.com","matched_at":"https://example.com/","name":"Nginx Detected","severity":"info","tags":["tech","nginx"]}"#;
-
-        let scanner = DastScanner::new("https://example.com");
-        let findings = scanner
-            .parse_nuclei_json(jsonl.as_bytes())
-            .expect("dast test: parse_nuclei_json should succeed");
-
+    fn reads_real_nuclei_output() {
+        let named = REAL_LINE.replace(r#""type""#, r#""matcher-name":"csp","type""#);
+        let findings = parse(&format!("{REAL_LINE}\n{named}\n")).unwrap();
         assert_eq!(findings.len(), 2);
-
-        // First finding: critical SQLi
-        let f1 = &findings[0];
-        assert_eq!(f1.rule_id, "cves/2024/CVE-2024-1234");
-        assert_eq!(f1.severity, Severity::Critical);
-        assert_eq!(f1.title, "SQL Injection in /admin");
-        assert_eq!(f1.cwe.as_deref(), Some("CWE-89"));
-        assert_eq!(f1.cvss, Some(9.8f32));
-        assert!(f1
-            .remediation
-            .as_ref()
-            .expect("dast test: f1 should have remediation")
-            .contains("parameterized"));
-        assert_eq!(
-            f1.location.snippet.as_deref(),
-            Some("https://example.com/admin")
-        );
-
-        // Second finding: info tech detect
-        let f2 = &findings[1];
-        assert_eq!(f2.rule_id, "technologies/tech-detect");
-        assert_eq!(f2.severity, Severity::Info);
-        assert_eq!(f2.title, "Nginx Detected");
-        assert_eq!(f2.cvss, None);
+        assert_eq!(findings[1].rule_id, "sample-check:csp");
+        let f = &findings[0];
+        assert_eq!(f.rule_id, "sample-check");
+        assert_eq!(f.title, "Sample");
+        assert_eq!(f.severity, Severity::High);
+        assert_eq!(f.cwe.as_deref(), Some("CWE-200"));
+        assert_eq!(f.cvss, Some(7.5));
+        assert_eq!(f.location.file, Path::new("http://127.0.0.1:8765/admin"));
     }
 
     #[test]
-    fn test_parse_nuclei_json_empty() {
-        let scanner = DastScanner::new("https://example.com");
-        let findings = scanner
-            .parse_nuclei_json(b"")
-            .expect("dast test: parse_nuclei_json empty should succeed");
-        assert!(findings.is_empty());
+    fn no_output_is_no_finding() {
+        assert!(parse("").unwrap().is_empty());
     }
 
     #[test]
-    fn test_parse_nuclei_json_skips_malformed_lines() {
-        let jsonl = "{\"template_id\":\"good\",\"host\":\"h\"}\nnot-json\n{\"template_id\":\"also-good\",\"host\":\"h\"}\n";
-        let scanner = DastScanner::new("https://example.com");
-        let findings = scanner
-            .parse_nuclei_json(jsonl.as_bytes())
-            .expect("dast test: parse_nuclei_json should succeed");
-        assert_eq!(findings.len(), 2); // malformed line silently skipped
-    }
-
-    #[test]
-    fn test_parse_nuclei_json_severity_from_info_block() {
-        let jsonl = r#"{"template_id":"test","host":"h","info":{"severity":"high","name":"Test"}}
-"#;
-        let scanner = DastScanner::new("https://example.com");
-        let findings = scanner
-            .parse_nuclei_json(jsonl.as_bytes())
-            .expect("dast test: parse_nuclei_json should succeed");
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].severity, Severity::High);
+    fn output_that_cannot_be_read_is_an_error() {
+        let other_names = REAL_LINE.replace("template-id", "template_id");
+        for line in ["not json", other_names.as_str()] {
+            assert!(parse(&format!("{REAL_LINE}\n{line}\n")).is_err());
+        }
     }
 }

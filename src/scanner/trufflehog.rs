@@ -68,7 +68,15 @@ impl Scanner for Trufflehog {
 
         // TruffleHog filesystem scan outputs JSON Lines (NDJSON) to stdout.
         // Using --no-update to skip update checks and --json for JSON output.
-        let args = ["filesystem", path_str.as_str(), "--json", "--no-update"];
+        // Without --no-verification, TruffleHog sends the secrets it finds to the
+        // services they belong to.
+        let args = [
+            "filesystem",
+            path_str.as_str(),
+            "--json",
+            "--no-update",
+            "--no-verification",
+        ];
         crate::scanner::run_command_with_timeout(&self.binary, &args, 120).await
     }
 
@@ -279,7 +287,7 @@ fn parse_trufflehog_line(line: &str) -> Result<Option<CanonicalFinding>, Scanner
     } else {
         format!(
             "Potential secret detected. Verify manually and rotate if real. \
-             Detector: {}. Run with `--no-verification` to skip verification.",
+             Detector: {}.",
             result.DetectorName
         )
     };

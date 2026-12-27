@@ -68,15 +68,13 @@ pub(crate) struct ScanArgs<'a> {
     pub layers: &'a [u8],
     pub severity: &'a cli::SeverityFilter,
     pub fail_on: &'a cli::FailOnThreshold,
-    pub output_dir: &'a str,
+    pub output_dir: &'a Path,
     pub no_cache: bool,
     pub quiet: bool,
     #[expect(dead_code)] // Handled in main.rs before constructing ScanArgs
     pub ci: bool,
     pub resume: bool,
     pub grade: bool,
-    #[expect(dead_code)] // Context drift now runs via the Scanner trait impl
-    pub context_drift: bool,
     pub stride: bool,
     pub policy: bool,
     pub policy_dir: Option<String>,
@@ -122,7 +120,21 @@ pub(crate) fn filter_by_severity(
     filtered
 }
 
+/// Whether found_findings.jsonl was started by a scan of the same target and options
+fn is_same_scan(path: &Path, scan_line: &serde_json::Value) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|content| {
+        content
+            .lines()
+            .next()
+            .and_then(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .is_some_and(|first| first == *scan_line)
+    })
+}
+
 /// Read found_findings.jsonl and return the set of scanner names that completed successfully.
+///
+/// One name can stand for several runs, one for each container image. It counts
+/// only when none of them failed.
 pub(crate) fn load_completed_scanners(
     path: &std::path::Path,
 ) -> anyhow::Result<std::collections::HashSet<String>> {
@@ -132,6 +144,7 @@ pub(crate) fn load_completed_scanners(
 
     let content = std::fs::read_to_string(path)?;
     let mut completed = std::collections::HashSet::new();
+    let mut failed = std::collections::HashSet::new();
 
     for line in content.lines() {
         let line = line.trim();
@@ -139,14 +152,17 @@ pub(crate) fn load_completed_scanners(
             continue;
         }
         if let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) {
-            if entry["status"] == "complete" {
-                if let Some(scanner) = entry["scanner"].as_str() {
-                    completed.insert(scanner.to_string());
-                }
+            if let Some(scanner) = entry["scanner"].as_str() {
+                match entry["status"].as_str() {
+                    Some("complete") => completed.insert(scanner.to_string()),
+                    Some("error" | "skipped") => failed.insert(scanner.to_string()),
+                    _ => false,
+                };
             }
         }
     }
 
+    completed.retain(|scanner| !failed.contains(scanner));
     Ok(completed)
 }
 
@@ -219,6 +235,7 @@ fn generate_summary_report(
     by_severity: &FindingsBySeverity,
     scanners_used: &[String],
     scanners_not_run: &[find::ScannerNotRun],
+    findings_hidden: u32,
     attack_chains: &[AttackChain],
     zt_scorecard: &ZeroTrustScorecard,
     output_dir: &Path,
@@ -238,6 +255,7 @@ fn generate_summary_report(
         findings_by_severity: by_severity.clone(),
         scanners_used: scanners_used.to_vec(),
         scanners_not_run: scanners_not_run.to_vec(),
+        findings_hidden: Some(findings_hidden),
         zt_scorecard: (!find::has_unchecked_area(scanners_used, scanners_not_run))
             .then(|| zt_scorecard.clone()),
         attack_chains: attack_chains.to_vec(),
@@ -334,15 +352,37 @@ pub(crate) async fn run_scan(
     // `report --snapshot <id>` / `compare <id>` work with the ID shown in reports.
     let scan_id = format!("scan_{}", chrono::Utc::now().format("%Y%m%d_%H%M%S%3f"));
     let target_path = PathBuf::from(target);
+    // Gitleaks reports nothing for a missing folder, which would look clean
+    if !target_path.exists() {
+        anyhow::bail!("There is no file or folder '{target}'");
+    }
     let output_path = PathBuf::from(output_dir);
     std::fs::create_dir_all(&output_path).ok();
 
     let findings_jsonl_path = output_path.join("found_findings.jsonl");
 
-    // Start a fresh JSONL unless resuming — stale entries from an earlier run
-    // would otherwise cause a later `--resume` to skip unrelated scanners.
+    // The first line says what the entries are about. Results of another target or
+    // with other options must not be taken for results of this scan.
+    let scan_line = serde_json::json!({
+        "status": "scan",
+        "target": cache::full_target(target),
+        "web": web_target,
+        "containers": containers,
+        "strict": cfg.strict,
+    });
+    let resume = resume
+        && {
+            let same = is_same_scan(&findings_jsonl_path, &scan_line);
+            if !same {
+                tracing::warn!(
+                "Nothing to resume: the last scan in '{}' was of something else. Running all scanners.",
+                output_path.display()
+            );
+            }
+            same
+        };
     if !resume {
-        let _ = std::fs::File::create(&findings_jsonl_path); // truncate
+        std::fs::write(&findings_jsonl_path, format!("{scan_line}\n"))?;
     }
 
     tracing::info!("Starting scan: {}", target);
@@ -364,14 +404,16 @@ pub(crate) async fn run_scan(
     for layer in layers {
         match layer {
             1 => {
-                scanners.push(Box::new(Gitleaks::with_binary(
-                    cfg.binaries.gitleaks.clone(),
-                )));
+                scanners.push(Box::new(
+                    Gitleaks::with_binary(cfg.binaries.gitleaks.clone()).strict(cfg.strict),
+                ));
                 scanners.push(Box::new(Trufflehog::with_binary(
                     cfg.binaries.trufflehog.clone(),
                 )));
             }
-            2 => scanners.push(Box::new(Semgrep::with_binary(cfg.binaries.semgrep.clone()))),
+            2 => scanners.push(Box::new(
+                Semgrep::with_binary(cfg.binaries.semgrep.clone()).strict(cfg.strict),
+            )),
             3 => {
                 let bin = cfg.binaries.trivy.clone();
                 scanners.push(Box::new(Trivy::with_mode_and_binary(
@@ -407,28 +449,28 @@ pub(crate) async fn run_scan(
             8 => {
                 // Layer 8: Context Drift Detection
                 scanners.push(Box::new(
-                    context_drift::ContextDriftScanner::new(Path::new("."))
+                    context_drift::ContextDriftScanner::new(&target_path)
                         .with_unknown(cfg.context_drift.include_unknown)
                         .with_max_findings(cfg.context_drift.max_findings),
                 ));
             }
             9 => {
                 // Layer 9: MCP Security Scanner
-                scanners.push(Box::new(McpScanner::new(".apeguard/mcp-config.json")));
+                scanners.push(Box::new(McpScanner));
             }
             10 => {
                 // Layer 10: Terraform IaC Scanner
-                scanners.push(Box::new(TerraformScanner::new(".")));
+                scanners.push(Box::new(TerraformScanner::with_binary(
+                    cfg.binaries.checkov.clone(),
+                )));
             }
             11 => {
                 // Layer 11: AWS S3 Scanner
-                scanners.push(Box::new(AwsS3Scanner::new(".apeguard/aws-config.json")));
+                scanners.push(Box::new(AwsS3Scanner));
             }
             12 => {
                 // Layer 12: TLS Certificate Scanner
-                scanners.push(Box::new(TlsScanner::new(&[
-                    "/etc/ssl/certs/ca-certificates.crt",
-                ])));
+                scanners.push(Box::new(TlsScanner));
             }
             _ => tracing::warn!("Unknown layer: {}", layer),
         }
@@ -631,7 +673,9 @@ pub(crate) async fn run_scan(
     }
 
     // False-positive suppression filters
-    let (mut final_findings, filter_stats) = filter::apply_fp_filters(final_findings, &cfg.filters);
+    let (mut final_findings, filter_stats) =
+        filter::apply_fp_filters(final_findings, &cfg.filters, &target_path);
+    let findings_hidden = filter_stats.total_removed() as u32;
     if filter_stats.total_removed() > 0 {
         tracing::info!(
             "FP filter removed {} findings (path:{}, test:{}, cross:{}, grade:{}, conf:{}, sev:{})",
@@ -776,6 +820,7 @@ pub(crate) async fn run_scan(
         &by_sev,
         &scanners_used,
         &scanners_not_run,
+        findings_hidden,
         &attack_chains,
         &zt_scorecard,
         &output_path,
@@ -812,6 +857,13 @@ pub(crate) async fn run_scan(
         by_sev.low,
         by_sev.info
     );
+    if findings_hidden > 0 {
+        quiet_println!(
+            args.quiet,
+            "  Hidden:  {} (in test or vendor code, or by your filters)",
+            findings_hidden
+        );
+    }
     quiet_println!(args.quiet, "  Attack Chains: {}", attack_chains.len());
     for s in &scanners_not_run {
         quiet_println!(args.quiet, "  Not run: {} ({})", s.name, s.reason);
@@ -909,6 +961,16 @@ mod tests {
         let completed = load_completed_scanners(&path).expect("load completed");
         assert!(completed.contains("gitleaks"));
         assert!(!completed.contains("semgrep"));
+    }
+
+    #[test]
+    fn one_failed_image_keeps_the_container_scanner_incomplete() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("found_findings.jsonl");
+        let line =
+            |status| format!("{{\"scanner\":\"trivy-container\",\"status\":\"{status}\"}}\n");
+        std::fs::write(&path, line("error") + &line("complete")).expect("write");
+        assert!(load_completed_scanners(&path).expect("load").is_empty());
     }
 
     #[test]

@@ -40,22 +40,26 @@ pub struct CanonicalFinding {
 }
 
 impl CanonicalFinding {
-    /// Remove text that can hold the secret itself. A finding about a secret
-    /// keeps its kind, file and line, which is enough to act on it.
-    ///
-    /// Applied to fresh scanner output and to findings read from disk, which an
-    /// older version may have written with the secret in them.
-    pub fn without_secret_text(mut self) -> Self {
+    /// Whether this is about a secret in the code
+    pub fn is_secret(&self) -> bool {
         const CREDENTIAL_CWES: [&str; 3] = ["CWE-259", "CWE-321", "CWE-798"];
-        let is_secret = matches!(
+        matches!(
             self.scanner,
             ScannerType::Gitleaks | ScannerType::Trufflehog | ScannerType::TrivySecret
         ) || self.cwe.as_deref().is_some_and(|cwe| {
             CREDENTIAL_CWES
                 .iter()
                 .any(|id| cwe.split([':', ' ']).next() == Some(id))
-        });
-        if is_secret {
+        })
+    }
+
+    /// Remove text that can hold the secret itself. A finding about a secret
+    /// keeps its kind, file and line, which is enough to act on it.
+    ///
+    /// Applied to fresh scanner output and to findings read from disk, which an
+    /// older version may have written with the secret in them.
+    pub fn without_secret_text(mut self) -> Self {
+        if self.is_secret() {
             self.location.snippet = None;
             self.evidence = None;
         }
@@ -385,6 +389,10 @@ pub struct ScanSummary {
     /// Requested scanners that didn't complete
     #[serde(default)]
     pub scanners_not_run: Vec<ScannerNotRun>,
+    /// Findings that the `filters` settings left out. `None` when a report is made
+    /// from a saved scan, which doesn't hold the number.
+    #[serde(default)]
+    pub findings_hidden: Option<u32>,
     /// Zero Trust scorecard. `None` when a requested check didn't run: a score
     /// would then pass off "not checked" as "nothing found".
     pub zt_scorecard: Option<ZeroTrustScorecard>,

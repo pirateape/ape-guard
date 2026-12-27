@@ -8,6 +8,8 @@ use std::path::Path;
 
 pub struct Semgrep {
     binary: String,
+    /// Also report what a comment in the code excludes
+    strict: bool,
 }
 
 impl Semgrep {
@@ -15,6 +17,7 @@ impl Semgrep {
     pub fn new() -> Self {
         Semgrep {
             binary: "semgrep".to_string(),
+            strict: false,
         }
     }
 
@@ -22,8 +25,50 @@ impl Semgrep {
     pub fn with_binary(path: Option<String>) -> Self {
         Semgrep {
             binary: path.unwrap_or_else(|| "semgrep".to_string()),
+            strict: false,
         }
     }
+
+    /// Also report what a comment in the code excludes
+    pub fn strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
+        self
+    }
+}
+
+/// Whether a `.semgrepignore` may apply to a scan of this path: one below it, or
+/// in a folder above it, because Semgrep reads them from the top of the repository.
+/// Also true when a folder can't be read.
+fn has_semgrepignore(path: &Path) -> bool {
+    let Ok(top) = path.canonicalize() else {
+        return true;
+    };
+    if top
+        .ancestors()
+        .any(|folder| folder.join(".semgrepignore").symlink_metadata().is_ok())
+    {
+        return true;
+    }
+    let mut folders = vec![top];
+    while let Some(folder) = folders.pop() {
+        if !folder.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return true;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else { return true };
+            // Also when it is a link, or in capitals on a disk that ignores case
+            if entry.file_name().eq_ignore_ascii_case(".semgrepignore") {
+                return true;
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) && entry.file_name() != ".git" {
+                folders.push(entry.path());
+            }
+        }
+    }
+    false
 }
 
 #[async_trait]
@@ -61,7 +106,7 @@ impl Scanner for Semgrep {
         let path_str = path.to_string_lossy().to_string();
         crate::scanner::reject_flag_like_arg(&path_str)
             .map_err(|e| ScannerError::InvalidArgument(e.to_string()))?;
-        let args = [
+        let mut args = vec![
             "scan",
             "--json",
             "--quiet",
@@ -69,8 +114,22 @@ impl Scanner for Semgrep {
             "off",
             "--config",
             "p/default",
-            path_str.as_str(),
         ];
+        // The scanned code must not decide what is checked. Semgrep has no option
+        // to ignore `.semgrepignore`, only this one, which reads the lists from
+        // files with another name (Semgrep 1.120 or later; an older one fails).
+        // Semgrep's own list, with folders such as node_modules, still applies.
+        let other_name = format!(
+            "--x-semgrepignore-filename=.apeguard-{}",
+            uuid::Uuid::new_v4()
+        );
+        if has_semgrepignore(path) {
+            args.push(&other_name);
+        }
+        if self.strict {
+            args.push("--disable-nosem");
+        }
+        args.push(&path_str);
         crate::scanner::run_command_with_timeout_lenient(&self.binary, &args, 120).await
     }
 

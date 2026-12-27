@@ -4,8 +4,10 @@ use crate::cli;
 use crate::llm::LlmConfig;
 use crate::reachability::ReachabilityConfig;
 use crate::stride::StrideConfig;
+use anyhow::Context;
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,6 +17,10 @@ pub struct Config {
 
     /// Minimum severity filter
     pub severity: String,
+
+    /// Also report what a comment in the scanned code excludes (layers 1 and 2)
+    #[serde(default)]
+    pub strict: bool,
 
     /// Scanner binary paths (auto-detected if not set)
     #[serde(default)]
@@ -57,6 +63,7 @@ pub struct Config {
 /// False-positive suppression configuration.
 /// All filters are opt-in — disabling them keeps findings that would otherwise be dropped.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FilterConfig {
     /// Exclude findings in test file paths (test/, *.test.*, *_test.go, etc.)
     pub exclude_test_files: bool,
@@ -198,6 +205,7 @@ impl Default for Config {
         Self {
             layers: vec![1, 2, 3, 4],
             severity: "all".to_string(),
+            strict: false,
             binaries: ScannerBinaries {
                 gitleaks: None,
                 trufflehog: None,
@@ -234,28 +242,38 @@ impl Default for Config {
     }
 }
 
+/// Read a config file. A relative `policy_dir` in it starts at the file's folder.
+fn read_file(path: &Path) -> anyhow::Result<Config> {
+    let contents = std::fs::read_to_string(path)
+        .with_context(|| format!("can't read the config file '{}'", path.display()))?;
+    let mut cfg: Config = serde_yaml_ng::from_str(&contents)
+        .with_context(|| format!("can't use the config file '{}'", path.display()))?;
+    let raw: serde_yaml_ng::Value = serde_yaml_ng::from_str(&contents)?;
+    let names_policy_dir = raw.get("policy").and_then(|p| p.get("policy_dir"));
+    if let (Some(_), Some(folder)) = (names_policy_dir, std::path::absolute(path)?.parent()) {
+        cfg.policy.policy_dir = folder.join(&cfg.policy.policy_dir);
+    }
+    Ok(cfg)
+}
+
 /// Load configuration by merging: defaults → file → env → CLI args
 pub fn load(args: &cli::Args) -> anyhow::Result<Config> {
     let mut cfg = Config::default();
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from);
 
     // 1. Load from config file if specified
     if let Some(config_path) = &args.config {
-        let path = PathBuf::from(config_path);
-        if path.exists() {
-            let contents = std::fs::read_to_string(&path)?;
-            let file_cfg: Config = serde_yaml_ng::from_str(&contents)?;
-            merge(&mut cfg, file_cfg);
-        }
+        merge(&mut cfg, read_file(Path::new(config_path))?);
     } else {
         // User-level config discovery (NOT the scanned directory's CWD).
         // A malicious repository must not be able to control execution by
         // committing a .apeguard.yaml with binaries.* pointing at an
         // attacker-controlled executable (F-001, F-002). Only the user's home
         // directory is consulted; the scanned repo's CWD is never trusted.
-        let home = std::env::var("HOME")
-            .or_else(|_| std::env::var("USERPROFILE"))
-            .ok()
-            .map(PathBuf::from);
         let user_paths: Vec<PathBuf> = home
             .as_ref()
             .map(|h| {
@@ -268,9 +286,7 @@ pub fn load(args: &cli::Args) -> anyhow::Result<Config> {
             .unwrap_or_default();
         for p in &user_paths {
             if p.exists() {
-                let contents = std::fs::read_to_string(p)?;
-                let file_cfg: Config = serde_yaml_ng::from_str(&contents)?;
-                merge(&mut cfg, file_cfg);
+                merge(&mut cfg, read_file(p)?);
                 tracing::info!("Loaded user-level config from {}", p.display());
                 break;
             }
@@ -303,42 +319,130 @@ pub fn load(args: &cli::Args) -> anyhow::Result<Config> {
         }
     }
 
+    // Not from the current folder: scanned code must not bring rules that hide its
+    // own findings. Without a home folder, only the built-in rules are left.
+    if cfg.policy.policy_dir.is_relative() {
+        cfg.policy.policy_dir = home
+            .map(|home| home.join(&cfg.policy.policy_dir))
+            .unwrap_or_default();
+    }
+
     // 2. Override from env vars
-    if let Ok(val) = std::env::var("APEGUARD_LAYERS") {
+    let env = |name: &str| std::env::var(name).ok().filter(|val| !val.is_empty());
+    if let Some(val) = env("APEGUARD_LAYERS") {
+        // A layer that can't be read is an error: skipping it would leave a
+        // requested check out without anyone noticing.
         cfg.layers = val
             .split(',')
-            .filter_map(|s| s.trim().parse().ok())
-            .collect();
+            .map(|s| s.trim().parse())
+            .collect::<Result<_, _>>()
+            .map_err(|_| anyhow::anyhow!("APEGUARD_LAYERS is not a list of numbers: '{val}'"))?;
     }
-    if let Ok(val) = std::env::var("APEGUARD_SEVERITY") {
+    if let Some(val) = env("APEGUARD_SEVERITY") {
         cfg.severity = val;
     }
-    if let Ok(val) = std::env::var("APEGUARD_OUTPUT_DIR") {
+    if let Some(val) = env("APEGUARD_OUTPUT_DIR") {
         cfg.output_dir = PathBuf::from(val);
     }
 
-    // 3. Override from CLI args
-    if args.command.is_scan() {
-        if let cli::Command::Scan {
-            ref layers,
-            ref severity,
-            ref output_dir,
+    // 3. Override from CLI args. Options that weren't given are empty or None.
+    match &args.command {
+        cli::Command::Scan {
+            layers,
+            severity,
+            strict,
+            output_dir,
+            format,
+            reports,
+            context_drift,
             ..
-        } = args.command
-        {
+        } => {
             if !layers.is_empty() {
                 cfg.layers = layers.clone();
             }
-            if let cli::SeverityFilter::All = severity {
-                // keep default
-            } else {
-                cfg.severity = format!("{:?}", severity).to_lowercase();
+            if let Some(severity) = severity {
+                cfg.severity = value_name(severity);
             }
-            cfg.output_dir = PathBuf::from(output_dir);
+            cfg.strict |= *strict;
+            override_report(&mut cfg, output_dir, format, reports);
+            if (*context_drift || cfg.context_drift.enabled)
+                && !cfg.layers.contains(&CONTEXT_DRIFT_LAYER)
+            {
+                cfg.layers.push(CONTEXT_DRIFT_LAYER);
+            }
         }
+        cli::Command::Report {
+            output_dir,
+            format,
+            reports,
+            ..
+        } => override_report(&mut cfg, output_dir, format, reports),
+        _ => {}
     }
 
     Ok(cfg)
+}
+
+const CONTEXT_DRIFT_LAYER: u8 = 8;
+
+fn override_report(
+    cfg: &mut Config,
+    output_dir: &Option<String>,
+    formats: &[cli::OutputFormat],
+    types: &[cli::ReportType],
+) {
+    if let Some(dir) = output_dir {
+        cfg.output_dir = PathBuf::from(dir);
+    }
+    if !formats.is_empty() {
+        cfg.report.formats = formats.iter().map(value_name).collect();
+    }
+    if !types.is_empty() {
+        cfg.report.types = types.iter().map(value_name).collect();
+    }
+}
+
+/// The name of an option value, as it is written on the command line
+fn value_name<T: ValueEnum>(value: &T) -> String {
+    value
+        .to_possible_value()
+        .map(|v| v.get_name().to_string())
+        .unwrap_or_default()
+}
+
+fn parse_value<T: ValueEnum>(setting: &str, value: &str) -> anyhow::Result<T> {
+    T::from_str(value, true).map_err(|_| {
+        let allowed: Vec<String> = T::value_variants().iter().map(value_name).collect();
+        anyhow::anyhow!(
+            "'{value}' is not a valid value for {setting}. Use one of: {}",
+            allowed.join(", ")
+        )
+    })
+}
+
+impl Config {
+    /// The `severity` setting, checked against the values of `--severity`
+    pub fn severity_filter(&self) -> anyhow::Result<cli::SeverityFilter> {
+        parse_value("severity", &self.severity)
+    }
+
+    /// The `report.formats` setting, checked against the values of `--format`
+    pub fn output_formats(&self) -> anyhow::Result<Vec<cli::OutputFormat>> {
+        self.report
+            .formats
+            .iter()
+            .map(|f| parse_value("report.formats", f))
+            .collect()
+    }
+
+    /// The `report.types` setting, checked against the values of `--reports`
+    pub fn report_types(&self) -> anyhow::Result<Vec<cli::ReportType>> {
+        self.report
+            .types
+            .iter()
+            .map(|t| parse_value("report.types", t))
+            .collect()
+    }
 }
 
 /// Reference defaults for deep-merge comparisons.
@@ -391,6 +495,7 @@ fn merge(base: &mut Config, overlay: Config) {
     if overlay.severity != "all" {
         base.severity = overlay.severity;
     }
+    base.strict |= overlay.strict;
     // Scanner binary paths — overlay takes precedence when Some
     if overlay.binaries.gitleaks.is_some() {
         base.binaries.gitleaks = overlay.binaries.gitleaks;
