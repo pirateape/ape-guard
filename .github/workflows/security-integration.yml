@@ -31,7 +31,6 @@ permissions:
   security-events: write
 
 env:
-  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
   # "stable" — a pinned 1.84 cannot parse newer transitive manifests
   # (e.g. idna_adapter 1.2.2).
   RUST_VERSION: "stable"
@@ -134,6 +133,8 @@ jobs:
           persist-credentials: false
       - name: Run LLM red-team (skipped when ARDENTKEY_ENDPOINT is not configured)
         if: env.ARDENTKEY_ENDPOINT != ''
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           npm install -g promptfoo
           promptfoo redteam run \
