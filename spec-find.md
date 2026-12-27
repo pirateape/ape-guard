@@ -21,7 +21,7 @@ deduplication, scoring, or reporting. It also defines the Unified Zero Trust Fra
 (UZTF v2.0) types: `ZeroTrustScorecard`, `PillarScore`, `MaturityTier`,
 `PostureClassification`, `GapAnalysis`, plus `Severity`, `Confidence`, `ScannerType`,
 `AttackChain`, `ScanSummary`, `FindingsBySeverity`, `GradeVerdict`, `RejectReason`,
-`UnifiedRiskScore`, `RiskDimensions`, and `CrossReference`.
+`UnifiedRiskScore`, `RiskDimensions`, `CrossReference`, and `ScannerNotRun`.
 
 This is the crate's dependency root: it imports nothing from the rest of apeguard.
 
@@ -42,6 +42,9 @@ This is the crate's dependency root: it imports nothing from the rest of apeguar
 - `Severity` / `Confidence` — ordered enums (Info < Low < Medium < High < Critical).
 - `ZeroTrustScorecard` — 12 UZTF pillars, per-pillar score (0–100), overall (0–1200),
   maturity tier per pillar, posture classification, gap analysis.
+- `ScannerNotRun` — a requested scanner that didn't complete, with the reason. `has_unchecked_area` tells
+  whether a requested check was done by no scanner; `ScanSummary.zt_scorecard` is then `None`.
+- `CanonicalFinding::without_secret_text` — removes text that can hold a secret.
 - `GradeVerdict` / `RejectReason` — adversarial AI grading outcome (Confirmed / Rejected /
   NeedsReview).
 
@@ -50,8 +53,3 @@ This is the crate's dependency root: it imports nothing from the rest of apeguar
 Inline unit tests cover severity ordering, finding defaults, attack-chain creation,
 scorecard defaults, gap analysis, and severity-summary arithmetic (all in
 `src/find/mod.rs`).
-
-## Open questions
-
-- `ScannerType::Zap` is declared but no `zap.rs` scanner impl is wired into
-  `orchestrate.rs` — confirm whether it's a stub or dead variant (P3/P4 marker).

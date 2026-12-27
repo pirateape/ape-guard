@@ -13,7 +13,8 @@ tags: [design-doc, grade-engine]
 
 # Option C: Adversarial Verification Grader
 
-> Status: **Design Phase** | Priority: Medium | Depends on: found_findings.jsonl (done in Option A)
+> Status: **Implemented** in `src/grade.rs` (`--grade`). This is the original design and differs from the code in places;
+> [spec-grade.md](../spec-grade.md) describes the current behavior. Phase 4 isn't built, and there is no `--max-grade-findings`.
 
 ## Motivation
 

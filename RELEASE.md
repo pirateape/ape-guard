@@ -14,13 +14,16 @@ cargo clippy -- -D warnings
 cargo fmt --check
 ```
 
+Add a `## [x.y.z] — YYYY-MM-DD` section to `CHANGELOG.md`: the release fails without it. Also update the version
+matrix below and, for a new major or minor version, `SECURITY.md`.
+
 ### 2. Commit and Tag
 
 ```bash
-git add Cargo.toml
+git add Cargo.toml CHANGELOG.md RELEASE.md
 git commit -m "chore: bump version to x.y.z"
+# Merge the version bump into main through a pull request, then tag main
 git tag -a vx.y.z -m "vx.y.z — release title"
-git push origin main
 git push origin vx.y.z
 ```
 
@@ -30,6 +33,7 @@ The release workflow triggers automatically on `v*` tags and:
 
 - Builds binaries for 4 platforms (linux x86_64, macOS x86_64, macOS arm64, windows x86_64)
 - Generates SHA256 checksums per binary
+- Signs the checksums and the Linux binary with GPG, if the `GPG_PRIVATE_KEY` secret is set
 - Attests build provenance (SLSA Level 1+)
 - Creates a GitHub release with the version's section of `CHANGELOG.md` and the list of pull requests
 - Updates the Homebrew tap
@@ -79,6 +83,9 @@ ApeGuard follows [Semantic Versioning](https://semver.org/):
 | 2.0.0   | 2026-12-20 | Incomplete scans are never reported as clean, no secrets in reports, config of the scanned folder is not loaded     |
 | 1.0.0   | 2026-11-15 | First stable release                                                                                                |
 | 0.5.3   | 2026-10-26 | UZTF v2.0 (12 pillars), MCP/policy/LLM security hardening, CI gates (DCO/coverage/deny/reproducible), dependency advisories cleared |
+| 0.5.2   | 2026-07-22 | MCP protocol version and 12-layer fixes, scans recorded in the cache |
+| 0.5.1   | 2026-07-05 | Fixes from the ALG audit |
+| 0.5.0   | 2026-06-23 | Context drift detection (layer 8) |
 | 0.3.1   | 2026-06-01 | Bug fixes (--no-color, Report --reports/--format, MCP binary paths), CODE_OF_CONDUCT, CONTRIBUTING, issue templates |
 | 0.3.0   | 2026-05-31 | Checkov (IaC) + Syft (SBOM) layers, all 7 layers now available, Gitleaks reliability fix, CI mode safety            |
 | 0.2.0   | 2026-05-31 | Parallel scanning, HTML charts, severity-weighted ZT scorecard, --ci flag, multi-arch Docker                        |
@@ -89,7 +96,7 @@ ApeGuard follows [Semantic Versioning](https://semver.org/):
 The `main` branch is protected:
 
 - Direct pushes blocked — changes must go through PRs
-- All CI checks must pass (4 checks: 3 platform builds + format)
-- Pull request review required
+- 4 CI checks must pass: 3 platform builds + format. The other CI jobs run but don't block merging
+- No approving review is required
 - Stale reviews are dismissed on new commits
 - Conversation must be resolved before merging

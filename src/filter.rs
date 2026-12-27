@@ -3,7 +3,7 @@
 // that are almost certainly false positives, saving LLM API calls and reducing noise.
 //
 // Filter stages:
-//   1. Path-based exclusions:     exclude test files, vendor dirs, examples
+//   1. Path-based exclusions:     exclude test files, vendor dirs, examples (never secrets)
 //   2. Test-code suppression:     info/low findings in test files
 //   3. Cross-scanner confirmation: require 2+ scanners for low/info findings
 //   4. AI-grade rejection:         drop findings the grader rejected
@@ -13,7 +13,7 @@
 // Configured via `filters:` section in .apeguard.yaml.
 
 use crate::config::FilterConfig;
-use crate::find::{CanonicalFinding, Confidence, GradeVerdict, Severity};
+use crate::find::{CanonicalFinding, Confidence, GradeVerdict, ScannerType, Severity};
 use std::path::Path;
 
 /// Statistics from a filter run — used for reporting and logging.
@@ -41,64 +41,45 @@ impl FilterStats {
     }
 }
 
-/// Common test-file path patterns across languages.
-const TEST_FILE_PATTERNS: &[&str] = &[
-    // JavaScript/TypeScript
-    ".test.",
-    ".spec.",
-    "__tests__/",
-    "/test/",
-    "/tests/",
-    "test/",
-    "tests/",
-    // Go
-    "_test.go",
-    // Python
-    "test_",
-    "_test.py",
-    "conftest.py",
-    // Rust
-    // (Cargo tests are in tests/ dir, already covered)
-    // Java
-    "Test.java",
-    "IT.java", // Integration test
-    // General
-    "/fixtures/",
-    "/mocks/",
-    "/__mocks__/",
+/// Folders with test code. Folder names are compared as a whole: `latest` isn't `test`.
+const TEST_FOLDERS: &[&str] = &[
+    "test",
+    "tests",
+    "__tests__",
+    "fixtures",
+    "mocks",
+    "__mocks__",
 ];
 
-/// Common vendor/third-party path patterns.
-const VENDOR_PATTERNS: &[&str] = &[
-    "vendor/",
-    "node_modules/",
-    "third_party/",
-    "third-party/",
-    "external/",
-    "__pycache__/",
-    ".venv/",
-    "venv/",
-    "dist/",
-    "build/",
-    "target/",
-    ".next/",
-    ".nuxt/",
-    "bower_components/",
-    "jspm_packages/",
+/// Folders with third-party or generated code
+const VENDOR_FOLDERS: &[&str] = &[
+    "vendor",
+    "node_modules",
+    "third_party",
+    "third-party",
+    "external",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "dist",
+    "build",
+    "target",
+    ".next",
+    ".nuxt",
+    "bower_components",
+    "jspm_packages",
 ];
 
-/// Example/demo path patterns.
-const EXAMPLE_PATTERNS: &[&str] = &[
-    "examples/",
-    "example/",
-    "samples/",
-    "sample/",
-    "demo/",
-    "demos/",
-    "sandbox/",
-    "playground/",
-    "docs/examples/",
-    "examples/",
+/// Folders with examples
+const EXAMPLE_FOLDERS: &[&str] = &[
+    "examples",
+    "example",
+    "samples",
+    "sample",
+    "demo",
+    "demos",
+    "sandbox",
+    "playground",
 ];
 
 /// Apply all FP filters in a single pass and return the surviving findings plus stats.
@@ -110,7 +91,11 @@ const EXAMPLE_PATTERNS: &[&str] = &[
 pub fn apply_fp_filters(
     mut findings: Vec<CanonicalFinding>,
     config: &FilterConfig,
+    target: &Path,
 ) -> (Vec<CanonicalFinding>, FilterStats) {
+    let full_target = target
+        .canonicalize()
+        .unwrap_or_else(|_| target.to_path_buf());
     let total_before = findings.len();
     let mut stats = FilterStats {
         total_before,
@@ -118,14 +103,24 @@ pub fn apply_fp_filters(
     };
 
     findings.retain(|f| {
+        // Folders above the scanned one say nothing about the code in it
+        let file = &f.location.file;
+        let below = file
+            .strip_prefix(target)
+            .or_else(|_| file.strip_prefix(&full_target))
+            .unwrap_or(file);
+        let is_code = is_about_source_code(f);
+
         // Stage 1: Path-based exclusions
-        if config.exclude_paths_enabled && is_excluded_path(&f.location.file, config) {
+        if config.exclude_paths_enabled
+            && (is_excluded_by_user(file, config) || (is_code && is_excluded_path(below, config)))
+        {
             stats.path_excluded += 1;
             return false;
         }
 
         // Stage 2: Test-code suppression — drop Info/Low findings in test files
-        if config.suppress_test_low_severity && is_test_file(&f.location.file) && is_low_severity(f)
+        if config.suppress_test_low_severity && is_code && is_test_file(below) && is_low_severity(f)
         {
             stats.test_suppressed += 1;
             return false;
@@ -194,47 +189,54 @@ fn confidence_level(f: &CanonicalFinding) -> u8 {
     }
 }
 
-/// Check if a file path should be excluded based on configured patterns.
+/// Whether the user's own `exclude_paths` cover a file (case-insensitive, part of the path)
+fn is_excluded_by_user(path: &Path, config: &FilterConfig) -> bool {
+    let path = path.to_string_lossy().to_lowercase();
+    config
+        .exclude_paths
+        .iter()
+        .any(|custom| path.contains(&custom.to_lowercase()))
+}
+
+/// Whether the built-in exclusions cover a file, given by its path below the scanned folder
 fn is_excluded_path(path: &Path, config: &FilterConfig) -> bool {
-    let path_str = path.to_string_lossy();
-    let path_lower = path_str.to_lowercase();
+    (config.exclude_test_files && is_test_file(path))
+        || (config.exclude_vendor && is_in_folder(path, VENDOR_FOLDERS))
+        || (config.exclude_examples && is_in_folder(path, EXAMPLE_FOLDERS))
+}
 
-    // Built-in patterns
-    let built_in: &[&[&str]] = if config.exclude_vendor && config.exclude_examples {
-        &[TEST_FILE_PATTERNS, VENDOR_PATTERNS, EXAMPLE_PATTERNS]
-    } else if config.exclude_vendor {
-        &[TEST_FILE_PATTERNS, VENDOR_PATTERNS]
-    } else if config.exclude_examples {
-        &[TEST_FILE_PATTERNS, EXAMPLE_PATTERNS]
-    } else if config.exclude_test_files {
-        &[TEST_FILE_PATTERNS]
-    } else {
-        &[]
-    };
+/// Whether the built-in exclusions may apply to a finding at all. They are meant
+/// for source code: a leaked secret is real wherever it is, and the location of a
+/// website or image finding only looks like a source file.
+fn is_about_source_code(f: &CanonicalFinding) -> bool {
+    !f.is_secret()
+        && !matches!(
+            f.scanner,
+            ScannerType::Nuclei | ScannerType::Zap | ScannerType::TrivyContainer
+        )
+}
 
-    for patterns in built_in {
-        for pat in *patterns {
-            if path_lower.contains(pat) {
-                return true;
-            }
-        }
-    }
-
-    // User-defined exclude paths
-    for custom in &config.exclude_paths {
-        let custom_lower = custom.to_lowercase();
-        if path_lower.contains(&custom_lower) {
-            return true;
-        }
-    }
-
-    false
+fn is_in_folder(path: &Path, folders: &[&str]) -> bool {
+    path.parent().is_some_and(|parent| {
+        parent.components().any(|part| {
+            folders
+                .iter()
+                .any(|folder| part.as_os_str().eq_ignore_ascii_case(folder))
+        })
+    })
 }
 
 /// Check if a file path looks like a test file.
 fn is_test_file(path: &Path) -> bool {
-    let path_str = path.to_string_lossy().to_lowercase();
-    TEST_FILE_PATTERNS.iter().any(|p| path_str.contains(p))
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let lower = name.to_lowercase();
+    is_in_folder(path, TEST_FOLDERS)
+        || lower.contains(".test.")
+        || lower.contains(".spec.")
+        || lower.starts_with("test_")
+        || lower == "conftest.py"
+        || ["_test.go", "_test.py"].iter().any(|e| lower.ends_with(e))
+        || ["Test.java", "IT.java"].iter().any(|e| name.ends_with(e))
 }
 
 // ---------------------------------------------------------------------------
@@ -321,7 +323,7 @@ mod tests {
                 None,
             ),
         ];
-        let (keep, stats) = apply_fp_filters(findings, &cfg);
+        let (keep, stats) = apply_fp_filters(findings, &cfg, Path::new("."));
         assert_eq!(keep.len(), 1, "Should keep only non-vendor finding");
         assert_eq!(stats.path_excluded, 2);
     }
@@ -334,7 +336,7 @@ mod tests {
             make_finding("2", Severity::High, "src/utils.test.ts", vec![], None),
             make_finding("3", Severity::High, "src/handler_test.go", vec![], None),
         ];
-        let (keep, stats) = apply_fp_filters(findings, &cfg);
+        let (keep, stats) = apply_fp_filters(findings, &cfg, Path::new("."));
         assert_eq!(keep.len(), 1, "Should keep only non-test finding");
         assert_eq!(stats.path_excluded, 2);
     }
@@ -347,7 +349,7 @@ mod tests {
             make_finding("2", Severity::High, "examples/demo.py", vec![], None),
             make_finding("3", Severity::High, "sandbox/experiment.go", vec![], None),
         ];
-        let (keep, stats) = apply_fp_filters(findings, &cfg);
+        let (keep, stats) = apply_fp_filters(findings, &cfg, Path::new("."));
         assert_eq!(keep.len(), 1);
         assert_eq!(stats.path_excluded, 2);
     }
@@ -361,9 +363,69 @@ mod tests {
             make_finding("2", Severity::High, "generated/proto.rs", vec![], None),
             make_finding("3", Severity::High, "legacy/old.py", vec![], None),
         ];
-        let (keep, _) = apply_fp_filters(findings, &cfg);
+        let (keep, _) = apply_fp_filters(findings, &cfg, Path::new("."));
         assert_eq!(keep.len(), 1);
         assert_eq!(keep[0].id, "1");
+    }
+
+    #[test]
+    fn only_whole_folder_names_below_the_target_count() {
+        let cfg = FilterConfig::default();
+        let files = [
+            ("/work/build/app/src/a.py", false), // above the scanned folder
+            ("/work/build/app/latest/a.py", false),
+            ("/work/build/app/rebuild/a.py", false),
+            ("/work/build/app/src/latest_config.py", false),
+            ("latest/a.py", false),
+            ("/work/build/app/Tests/a.py", true),
+            ("/work/build/app/vendor/a.py", true),
+            ("src/LoginTest.java", true),
+        ];
+        for (file, hidden) in files {
+            let findings = vec![make_finding("1", Severity::High, file, vec![], None)];
+            let (keep, _) = apply_fp_filters(findings, &cfg, Path::new("/work/build/app"));
+            assert_eq!(keep.is_empty(), hidden, "{file}");
+        }
+    }
+
+    #[test]
+    fn secrets_websites_and_images_are_only_excluded_by_the_user() {
+        let mut cfg = FilterConfig::default();
+        let findings: Vec<_> = [
+            (ScannerType::Gitleaks, "tests/a.py"),
+            (ScannerType::Nuclei, "https://example.com/test/login"),
+            (
+                ScannerType::TrivyContainer,
+                "app/node_modules/x/package.json",
+            ),
+        ]
+        .into_iter()
+        .map(|(scanner, file)| {
+            let mut f = make_finding("1", Severity::Low, file, vec![], None);
+            f.scanner = scanner;
+            f
+        })
+        .collect();
+        let (keep, _) = apply_fp_filters(findings.clone(), &cfg, Path::new("."));
+        assert_eq!(keep.len(), 3);
+        cfg.exclude_paths = vec!["tests/".into()];
+        let (keep, _) = apply_fp_filters(findings, &cfg, Path::new("."));
+        assert_eq!(keep.len(), 2);
+    }
+
+    #[test]
+    fn test_files_can_be_kept_while_vendor_code_is_excluded() {
+        let cfg = FilterConfig {
+            exclude_test_files: false,
+            ..FilterConfig::default()
+        };
+        let findings = vec![
+            make_finding("test", Severity::High, "tests/a.py", vec![], None),
+            make_finding("vendor", Severity::High, "vendor/a.py", vec![], None),
+        ];
+        let (keep, _) = apply_fp_filters(findings, &cfg, Path::new("."));
+        assert_eq!(keep.len(), 1);
+        assert_eq!(keep[0].id, "test");
     }
 
     // --- Test stage 2: test-code suppression ---
@@ -381,7 +443,7 @@ mod tests {
             // Low in non-test = keep (other filters apply)
             make_finding("4", Severity::Low, "src/main.rs", vec![], None),
         ];
-        let (_keep, stats) = apply_fp_filters(findings, &cfg);
+        let (_keep, stats) = apply_fp_filters(findings, &cfg, Path::new("."));
         // "1" is excluded by path (test file), "2" and "3" are also excluded by path
         // "4" is in src/ — not test, will be filtered by cross-scanner next
         assert_eq!(
@@ -407,7 +469,7 @@ mod tests {
             // High without cross-ref = kept (high severity passes through)
             make_finding("3", Severity::High, "src/main.rs", vec![], None),
         ];
-        let (keep, stats) = apply_fp_filters(findings, &cfg);
+        let (keep, stats) = apply_fp_filters(findings, &cfg, Path::new("."));
         // "1" should be filtered by cross-scanner, "2" and "3" keep
         assert!(keep.iter().any(|f| f.id == "2"), "Low with cross-ref kept");
         assert!(
@@ -434,7 +496,7 @@ mod tests {
             make_finding("1", Severity::High, "src/main.rs", vec![], None),
             make_finding("2", Severity::High, "src/main.rs", vec![], Some(rejected)),
         ];
-        let (keep, stats) = apply_fp_filters(findings, &cfg);
+        let (keep, stats) = apply_fp_filters(findings, &cfg, Path::new("."));
         assert_eq!(keep.len(), 1);
         assert_eq!(keep[0].id, "1");
         assert_eq!(stats.grade_rejected, 1);
@@ -501,7 +563,7 @@ mod tests {
         f3.confidence = Confidence::Certain;
 
         let findings = vec![f1, f2, f3];
-        let (keep, stats) = apply_fp_filters(findings, &cfg);
+        let (keep, stats) = apply_fp_filters(findings, &cfg, Path::new("."));
         assert_eq!(keep.len(), 2, "Should drop Tentative, keep Firm + Certain");
         assert_eq!(stats.confidence_filtered, 1);
     }
@@ -522,7 +584,7 @@ mod tests {
             make_finding("3", Severity::Medium, "src/c.rs", vec![], None),
             make_finding("4", Severity::High, "src/d.rs", vec![], None),
         ];
-        let (keep, stats) = apply_fp_filters(findings, &cfg);
+        let (keep, stats) = apply_fp_filters(findings, &cfg, Path::new("."));
         assert_eq!(keep.len(), 2, "Should keep Medium and High only");
         assert!(keep.iter().all(|f| f.severity >= Severity::Medium));
         assert_eq!(stats.severity_filtered, 2);
@@ -547,7 +609,7 @@ mod tests {
             make_finding("1", Severity::Info, "src/utils.test.ts", vec![], None),
             make_finding("2", Severity::Low, "node_modules/x/y.js", vec![], None),
         ];
-        let (keep, stats) = apply_fp_filters(findings, &cfg);
+        let (keep, stats) = apply_fp_filters(findings, &cfg, Path::new("."));
         assert_eq!(keep.len(), 2, "All findings pass when filters disabled");
         assert_eq!(stats.total_removed(), 0);
     }
@@ -556,7 +618,7 @@ mod tests {
     fn test_empty_findings() {
         let cfg = default_config();
         let findings: Vec<CanonicalFinding> = vec![];
-        let (keep, stats) = apply_fp_filters(findings, &cfg);
+        let (keep, stats) = apply_fp_filters(findings, &cfg, Path::new("."));
         assert!(keep.is_empty());
         assert_eq!(stats.total_before, 0);
         assert_eq!(stats.total_after, 0);
@@ -569,7 +631,7 @@ mod tests {
             make_finding("1", Severity::Low, "src/main.rs", vec![], None),
             make_finding("2", Severity::High, "src/main.rs", vec![], None),
         ];
-        let (_, stats) = apply_fp_filters(findings, &cfg);
+        let (_, stats) = apply_fp_filters(findings, &cfg, Path::new("."));
         assert_eq!(stats.total_before, 2);
         assert_eq!(
             stats.total_removed() + stats.total_after,

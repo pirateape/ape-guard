@@ -41,8 +41,11 @@ If `target/release/apeguard` exists (or build it once with `cargo build
 --release` if missing and the run budget allows), run:
 
 ```bash
-./target/release/apeguard scan . --format sarif --quiet 2>&1 | tail -200
+./target/release/apeguard scan . --layers 1,2,3,6,7,8 --format sarif --quiet 2>&1 | tail -200
 ```
+
+The findings are in `.apeguard/reports/apeguard-report.sarif`. Exit code 2 means no scanner ran: treat the self-scan as
+failed, not as clean.
 
 Treat this as the authoritative signal for:
 
@@ -78,7 +81,7 @@ git log --oneline --since="2 days ago" -- main 2>&1 | head -30
 ```
 
 Identify scope regressions: anything touching `src/scanner/*.rs`,
-`src/find/mod.rs`, `src/pipeline.rs`, `src/report/mod.rs` is high-risk and
+`src/find/mod.rs`, `src/orchestrate.rs`, `src/report/mod.rs` is high-risk and
 should be in Watch.
 
 ### 5. Dependency / supply chain sweep (weekly only)

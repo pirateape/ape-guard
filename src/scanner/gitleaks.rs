@@ -1,13 +1,15 @@
 // Gitleaks Scanner Driver
 // Wraps the gitleaks binary for secret scanning.
 use crate::find::{CanonicalFinding, Confidence, FindingLocation, ScannerType, Severity};
-use crate::scanner::{generate_finding_id, is_empty_output, Scanner, ScannerError};
+use crate::scanner::{generate_finding_id, is_empty_output, Scanner, ScannerError, TempFolder};
 use async_trait::async_trait;
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct Gitleaks {
     binary: String,
+    /// Also report what a comment in the code excludes
+    strict: bool,
 }
 
 impl Gitleaks {
@@ -15,6 +17,7 @@ impl Gitleaks {
     pub fn new() -> Self {
         Gitleaks {
             binary: "gitleaks".to_string(),
+            strict: false,
         }
     }
 
@@ -22,7 +25,100 @@ impl Gitleaks {
     pub fn with_binary(path: Option<String>) -> Self {
         Gitleaks {
             binary: path.unwrap_or_else(|| "gitleaks".to_string()),
+            strict: false,
         }
+    }
+
+    /// Also report what a comment in the code excludes
+    pub fn strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
+        self
+    }
+}
+
+/// What Gitleaks gets as its source.
+///
+/// Gitleaks always obeys a `.gitleaksignore` in its source, and has no option
+/// against that. When the scanned folder has one, Gitleaks gets the same code
+/// by another way, so that the list doesn't apply.
+struct Source {
+    given: PathBuf,
+    /// The scanned path, when `given` is another path to it
+    original: Option<PathBuf>,
+    is_git: bool,
+}
+
+impl Source {
+    fn new(path: &Path, work: &Path) -> Result<Self, ScannerError> {
+        let is_git = path.join(".git").exists();
+        let has_list = |folder: &Path| folder.join(".gitleaksignore").symlink_metadata().is_ok();
+        if !has_list(path) {
+            return Ok(Source {
+                given: path.to_path_buf(),
+                original: None,
+                is_git,
+            });
+        }
+        if is_git {
+            // The history can also be read from the .git folder
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(path)
+                .args(["rev-parse", "--absolute-git-dir"])
+                .output()?;
+            let given = crate::scanner::stdout_on_success(output)?;
+            let given = PathBuf::from(String::from_utf8_lossy(&given).trim_end());
+            if has_list(&given) {
+                return Err(ScannerError::ExecutionFailed(
+                    "the .git folder contains a .gitleaksignore".to_string(),
+                ));
+            }
+            return Ok(Source {
+                given,
+                original: None, // paths in the history start at the top of the repository
+                is_git,
+            });
+        }
+        // The list names files by their full path as Gitleaks sees it. Through a
+        // link in a folder with a random name, no entry can match.
+        let target = path.canonicalize()?;
+        let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+            return Err(ScannerError::InvalidArgument(
+                "can't scan the top folder of the disk while it has a .gitleaksignore".to_string(),
+            ));
+        };
+        let link = work.join("source");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(parent, &link)?;
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(parent, &link)?;
+        Ok(Source {
+            given: link.join(name),
+            original: Some(path.to_path_buf()),
+            is_git,
+        })
+    }
+
+    /// Puts the scanned path back into the file names of a report
+    fn with_original_paths(&self, report: Vec<u8>) -> Result<Vec<u8>, ScannerError> {
+        let Some(original) = &self.original else {
+            return Ok(report);
+        };
+        let unreadable = |e: serde_json::Error| ScannerError::ParseFailed(e.to_string());
+        let mut findings: Vec<serde_json::Value> =
+            serde_json::from_slice(&report).map_err(unreadable)?;
+        for finding in &mut findings {
+            let file = finding["File"].as_str().map(PathBuf::from);
+            if let Some(inside) = file
+                .as_deref()
+                .and_then(|f| f.strip_prefix(&self.given).ok())
+            {
+                let file = original.join(inside);
+                let file = file.strip_prefix(".").unwrap_or(&file);
+                finding["File"] = file.to_string_lossy().into();
+            }
+        }
+        serde_json::to_vec(&findings).map_err(unreadable)
     }
 }
 
@@ -63,56 +159,52 @@ impl Scanner for Gitleaks {
         crate::scanner::reject_flag_like_arg(&path.to_string_lossy())
             .map_err(|e| ScannerError::InvalidArgument(e.to_string()))?;
 
-        // Gitleaks outputs JSON findings to STDERR (not stdout) when exit code is 1 (leaks found).
-        // Using --report-path with a temp file ensures we always capture the JSON output
-        // regardless of exit code.
-        let nonce = uuid::Uuid::new_v4().simple().to_string();
-        let temp_dir = std::env::temp_dir();
-        let report_file = temp_dir.join(format!("apeguard-gitleaks-{}.json", nonce));
-        let report_path = report_file.to_string_lossy().to_string();
-
-        let is_git = path.join(".git").exists();
+        // Holds the report, which contains the secrets, and is removed at the end
+        let work = TempFolder::new()?;
+        let report_file = work.path().join("report.json");
+        let config_file = work.path().join("config.toml");
+        let source = Source::new(path, work.path())?;
 
         let mut args = vec![
             "detect".to_string(),
             "--source".to_string(),
-            path.to_string_lossy().to_string(),
+            source.given.to_string_lossy().to_string(),
             "-f".to_string(),
             "json".to_string(),
             "--no-color".to_string(),
             "--report-path".to_string(),
-            report_path,
+            report_file.to_string_lossy().to_string(),
+            // Otherwise a .gitleaksignore in the current folder applies
+            "--gitleaks-ignore-path".to_string(),
+            work.path().to_string_lossy().to_string(),
         ];
-
-        if !is_git {
+        // Without a configuration, Gitleaks obeys a .gitleaks.toml in the scanned
+        // folder, which can switch every rule off. The user's own one still applies.
+        if ["GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"]
+            .iter()
+            .all(|name| std::env::var_os(name).is_none_or(|value| value.is_empty()))
+        {
+            std::fs::write(&config_file, "[extend]\nuseDefault = true\n")?;
+            args.push("--config".to_string());
+            args.push(config_file.to_string_lossy().to_string());
+        }
+        if self.strict {
+            args.push("--ignore-gitleaks-allow".to_string());
+        }
+        if !source.is_git {
             args.push("--no-git".to_string());
         }
 
         let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         let result = crate::scanner::run_command_with_timeout(&self.binary, &arg_refs, 30).await;
 
-        // Read the temp file regardless of command success/failure
-        let report_content = std::fs::read(&report_file);
-
-        // Clean up temp file in all cases (even on read error)
-        let _ = std::fs::remove_file(&report_file);
-
-        let report_content = report_content.map_err(ScannerError::Io)?;
-
-        // If the report file has findings (non-empty), return them
-        if report_content.len() > 5 {
-            return Ok(report_content);
+        // Gitleaks exits with 1 when it finds something, so the report decides
+        let report = std::fs::read(&report_file).unwrap_or_default();
+        if !is_empty_output(&report) {
+            return source.with_original_paths(report);
         }
-
-        // Fall back to stdout content if temp file is empty
-        if let Ok(stdout) = result {
-            if stdout.len() > 5 {
-                return Ok(stdout);
-            }
-        }
-
-        // No findings found — return empty
-        Ok(Vec::new())
+        // Nothing in the report: only clean when Gitleaks succeeded
+        result
     }
 
     fn parse_output(&self, raw: &[u8]) -> Result<Vec<CanonicalFinding>, ScannerError> {

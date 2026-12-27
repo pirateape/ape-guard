@@ -23,7 +23,7 @@ grade 0.15; total 1.0). `score_all_findings` populates `finding.risk_score` with
 LLM calls, no external deps.
 
 Dimension scores (0.0–1.0): severity (Critical 1.0 … Info 0.1); confidence from cross-ref
-count (0 → 0.4, 1 → 0.6, 2 → 0.8, 3+ → 0.95, boosted by AI Confirmed, crushed by Rejected
+count (0 → 0.4, 1 → 0.6, 2 → 0.8, 3+ → 0.95, boosted by AI Confirmed (+0.3), crushed by Rejected
 to 0.05); context from file path (test/docs 0.1 … crypto/TLS 0.95); chain (not in chain
 0.3 / 1 chain 0.7 / 2+ chains 0.9); ZT pillars (0 → 0.1 … 3+ → 0.85); grade (Confirmed≥0.8
 → 0.9 … Rejected → 0.1, None → 0.5 neutral).

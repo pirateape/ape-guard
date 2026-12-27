@@ -4,9 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 0.5.x   | ✅ Active |
-| 0.4.x   | ✅ Active |
-| ≤ 0.3.x | ⚪ Legacy |
+| 2.0.x   | ✅ Active |
+| < 2.0   | ⚪ Legacy |
 
 ## Reporting a Vulnerability
 
@@ -24,6 +23,7 @@ You should receive a response within 48 hours. If you don't, please follow up.
 ## Security Expectations
 
 - ApeGuard runs 100% locally with zero exfiltration.
-- No telemetry, no analytics, no network calls for core functionality.
+- No telemetry and no analytics. The scanners it runs can use the network, for example to download rules or
+  vulnerability databases, or to test a `--web` target.
 - LLM remediation and adversarial grading via local Ollama are opt-in and never send data externally.
 - All dependencies are auditable via `cargo deny`, `cargo audit`, and Dependabot.

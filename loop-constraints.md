@@ -49,9 +49,9 @@
 
 ## ApeGuard-Specific
 
-- Treat the 8 scanner layers as orthogonal — never collapse or merge layers without design discussion
+- Treat the 12 scanner layers as orthogonal — never collapse or merge layers without design discussion
 - The canonical `CanonicalFinding` struct in `src/find/mod.rs` is the contract — do not change its public fields without a migration story
-- The pipeline order is sacred: `scan → normalize → dedup → REACHABILITY → FP FILTER → LLM → GRADE → severity → POLICY → chains → SCORE → ZT → STRIDE → report`. Any insertion must be discussed.
+- The pipeline order is sacred: `scan → normalize → cross-reference → dedup → REACHABILITY → FP FILTER → LLM → GRADE → ZT → severity → POLICY → chains → SCORE → STRIDE → report`. Any insertion must be discussed.
 - ApeGuard's own scan output (`apeguard scan --format sarif`) is the authoritative CI-status read for triage — prefer it over parsing GitHub Actions logs when available
 - Release versioning follows `vX.Y.Z` tags with 4-platform binary build + Homebrew tap update (see `release.yml`)
 

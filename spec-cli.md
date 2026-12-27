@@ -19,7 +19,7 @@ tags: []
 `Scan` (path, layers, web, container, severity, no_cache, format, reports, fail_on,
 resume, grade, context_drift, stride, policy, policy_dir, output_dir), `Report`,
 `Compare`, `Init`, `Config`, `Version`, `Completions`, `Serve`, `Cache`. It also defines
-`parse()`, `generate_completions()`, and `Command::is_scan()`.
+`parse()` and `generate_completions()`.
 
 ## Boundary
 
@@ -29,6 +29,10 @@ resume, grade, context_drift, stride, policy, policy_dir, output_dir), `Report`,
 
 ## Notes
 
-- Default layers: `1,2,3,4`. Default severity: `all`. Default format: `md`. Default
-  reports: `tech,exec,roadmap`. Default output_dir: `.apeguard/reports`. Default fail_on:
+- Layers, severity, formats, reports and output_dir have no clap default: an option that wasn't given is
+  empty or `None`, so that `config.rs` can use the config file. The defaults are in `Config::default`.
+  Default fail_on:
   `never` (CI mode upgrades to `high`).
+- `--strict` makes layers 1 and 2 ignore comments that exclude a finding. `--resume` doesn't use the
+  results of a scan that wasn't strict.
+- `--context-drift` adds layer 8 to the selected layers.

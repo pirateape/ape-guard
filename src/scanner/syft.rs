@@ -58,11 +58,13 @@ impl Scanner for Syft {
     }
 
     async fn scan_raw(&self, path: &Path) -> Result<Vec<u8>, ScannerError> {
-        let path_str = path.to_string_lossy().to_string();
-        crate::scanner::reject_flag_like_arg(&path_str)
+        crate::scanner::reject_flag_like_arg(&path.to_string_lossy())
             .map_err(|e| ScannerError::InvalidArgument(e.to_string()))?;
+        let path_str = std::path::absolute(path)?.to_string_lossy().to_string();
         let args = [path_str.as_str(), "-o", "json"];
-        crate::scanner::run_command_with_timeout(&self.binary, &args, 180).await
+        // Syft obeys .syft.yaml in the current folder
+        let output = crate::scanner::run_in_empty_folder(&self.binary, &args, 180).await?;
+        crate::scanner::stdout_on_success(output)
     }
 
     fn parse_output(&self, raw: &[u8]) -> Result<Vec<CanonicalFinding>, ScannerError> {

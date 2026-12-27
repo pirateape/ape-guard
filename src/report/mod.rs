@@ -116,6 +116,7 @@ pub fn generate_report(
     context.insert("findings_by_severity", &summary.findings_by_severity);
     context.insert("scanners_used", &summary.scanners_used);
     context.insert("scanners_not_run", &summary.scanners_not_run);
+    context.insert("findings_hidden", &summary.findings_hidden);
     context.insert("zt_scorecard", &shown_scorecard(summary, zt_scorecard));
     context.insert("arch_diagram", &arch_diagram.unwrap_or(""));
 
@@ -304,6 +305,9 @@ target: {{ target }}
 | **Not run** | {{ s.name }} ({{ s.reason }}) |
 {%- endfor %}
 | **Total Findings** | {{ total_findings }} |
+{%- if findings_hidden %}
+| **Hidden by filters** | {{ findings_hidden }} |
+{%- endif %}
 
 ### Findings by Severity
 
@@ -424,6 +428,7 @@ Your **Zero Trust maturity score** is **{{ zt_scorecard.overall_score }} / {{ zt
 | Low | {{ findings_by_severity.low }} | Monitor or accept risk |
 
 **Total:** {{ total_findings }} findings across {{ scanners_used | length }} scanners.
+{%- if findings_hidden %} **Hidden by filters:** {{ findings_hidden }}.{% endif %}
 {%- if scanners_not_run %} **Not run:** {% for s in scanners_not_run %}{{ s.name }} ({{ s.reason }}){% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}
 
 ## Top Findings
@@ -761,6 +766,7 @@ pub fn generate_sarif_report(
                 "apeguard": {
                     "zt_scorecard": shown_scorecard(summary, zt_scorecard),
                     "scanners_not_run": summary.scanners_not_run,
+                    "findings_hidden": summary.findings_hidden,
                     "scan_target": summary.target,
                     "scan_id": summary.scan_id,
                     "arch_diagram": arch_diagram,
@@ -825,6 +831,7 @@ pub fn generate_html_report(
     context.insert("findings_by_severity", &summary.findings_by_severity);
     context.insert("scanners_used", &summary.scanners_used);
     context.insert("scanners_not_run", &summary.scanners_not_run);
+    context.insert("findings_hidden", &summary.findings_hidden);
     context.insert("zt_scorecard", &shown_scorecard(summary, zt_scorecard));
     context.insert("findings", &enriched_findings);
     context.insert("arch_diagram", &arch_diagram.unwrap_or(""));
@@ -1014,6 +1021,10 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   {% endif %}
   {% if scanners_not_run %}
   <p><strong>Not run:</strong> {% for s in scanners_not_run %}{{ s.name }} ({{ s.reason }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% endif %}
+
+  {% if findings_hidden %}
+  <p><strong>Hidden by filters:</strong> {{ findings_hidden }}</p>
   {% endif %}
 
   {% if arch_diagram %}
@@ -1280,6 +1291,7 @@ mod tests {
             },
             scanners_used: vec!["Gitleaks".to_string(), "Semgrep".to_string()],
             scanners_not_run: vec![],
+            findings_hidden: None,
             zt_scorecard: Some(scorecard.clone()),
             attack_chains: vec![],
         };
@@ -1689,6 +1701,7 @@ mod tests {
             },
             scanners_used: vec!["ApeGuard".to_string()],
             scanners_not_run: vec![],
+            findings_hidden: None,
             zt_scorecard: Some(empty_scorecard()),
             attack_chains: vec![],
         };

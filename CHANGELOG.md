@@ -4,6 +4,49 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- `Cargo.lock` is committed, so builds use the tested dependency versions
+- `APEGUARD_LAYERS` with something other than numbers is an error. It was skipped silently before
+- Docs corrected for v2.0.0: install steps, command options, report file names, MCP resources, supported versions, badge and audit claims, module specs
+- Layer 9 (MCP) is built in and no longer uses `snyk-agent-scan` or `mcp-scan`. These can start the servers listed in a config, which would run commands from the scanned code. Its keyword checks for "ssrf" and "unauth" are gone; it now reports remote servers reached over `http://`
+- Layer 10 needs Checkov. With only tfsec or Terrascan installed, it could look clean without a real check
+- Layer 11 uses any credentials that the AWS CLI finds, not only `AWS_ACCESS_KEY_ID`
+- With a `.semgrepignore` in the scanned code, layer 2 needs Semgrep 1.120 or later. The Docker image has 1.188.0
+- New option `--strict` (`strict: true` in the config file, `strict` in the MCP `scan` tool): also reports secrets and code problems that `gitleaks:allow` or `nosemgrep` comments exclude
+- MCP tools that fail answer with `isError` and the reason, and an unknown tool is an error
+- A folder that doesn't exist, or a missing `--config` file, is an error. The scan used to look clean, and the settings were skipped silently
+- The number of findings left out by `filters` is in the summary and the reports (`findings_hidden` in JSON)
+- `report <folder>` uses the last scan of that folder. Scans saved by older versions may need `--snapshot <id>`
+
+### Security
+
+- **Settings files in the scanned code could hide findings.** These files no longer have an effect: `.gitleaks.toml`, `.gitleaksignore`, `.semgrepignore`, `trivy.yaml`, `.trivyignore`, `trivy-secret.yaml`, `.syft.yaml` and `.checkov.yaml`. **If you rely on one of them, expect more findings.** For Gitleaks, your own settings still apply through `GITLEAKS_CONFIG`
+
+- **Policies in the scanned code could hide findings.** With `--policy`, they were read from `.apeguard/policies` in the current folder. The default is now `~/.apeguard/policies`, and `policy_dir` in a config file starts at the folder of that file. **If your policies are in the project, add `--policy-dir .apeguard/policies`**
+- TruffleHog sent the secrets it found to the services they belong to, to check them. It no longer does
+- Stopping a scan with Ctrl+C could leave a file with the secrets found so far in the temporary folder
+
+### Fixed
+
+- **Real findings were hidden.** Secrets in test code were left out, as was everything in folders with names like `latest`, or below a folder like `build` that contains the project. `exclude_test_files: false` had no effect. **Expect more findings**
+- `--resume` could use the results of another folder, website or image, and skipped a container scan when only some images had been checked
+- Nuclei (layer 5) never worked with current versions, because of a removed option, wrong field names and a limit of 2 minutes. The limit is now 30 minutes, as a full check often takes more than 5
+- A `filters` or `policy` section in the config file had to have every setting in it
+- `compare` showed every finding as added and removed, even when nothing had changed
+- MCP clients couldn't use any tool, because the server didn't know the standard names `tools/list` and `tools/call`. It also answered notifications, and didn't know `ping`
+- The MCP `scan` tool ignored `severity`. It now returns only the findings asked for, with the number of all findings in `unfiltered_total`. A wrong value is an error, also for `findings`
+- Gitleaks counted as clean when it failed or timed out after writing an empty report
+- Layers 9, 10 and 12 checked fixed places instead of the scanned folder
+- Layers 6 and 10 failed whenever Checkov found something
+- Layer 11 reported every bucket. It now reports only public buckets, and those it couldn't check
+- Layer 12 never recognized an expired certificate. It now reports expired ones, and those that expire within 30 days
+- `scan` and `report` ignored `layers`, `severity`, `report` and `output_dir` from the config file, and `scan` ignored the `APEGUARD_*` variables. **If your config file has these settings, they now take effect.** Wrong values are an error
+- `--context-drift` and `context_drift.enabled` had no effect. They now add layer 8
+- Context drift checked the current folder instead of the scanned one
+- `config paths` listed files that are no longer loaded
+- The Docker image couldn't be built, because the built-in policies were missing
+
 ## [2.0.0] — 2026-12-20
 
 **Builds that weren't really scanning may now fail.** If a scanner is missing or broken, ApeGuard says so, instead of reporting a clean result with a perfect score. Run `apeguard version` to see which scanners are installed.
@@ -38,6 +81,33 @@ All notable changes to ApeGuard are documented here.
 - `include_unknown` and `max_findings` for context drift were ignored
 - `report` used the details of the latest scan instead of the chosen one
 - The Homebrew tap is updated with every release
+
+## [1.0.0] — 2026-11-15
+
+First stable release.
+
+### Added
+
+- **OWASP ZAP** as a second website scanner in layer 5
+- Go import resolution for reachability analysis
+- HTML output for `compare`
+- Architecture, goal and module spec documents
+
+### Changed
+
+- At most 8 scanners run at the same time
+- Attack chain and risk scoring are faster on large scans
+- The deprecated `serde_yaml` was replaced with `serde_yaml_ng`
+
+### Security
+
+- `rusqlite` 0.41 for the patched bundled SQLite (RUSTSEC-2026-0459)
+
+### Fixed
+
+- Semgrep and Trivy findings were dropped when the scanner exited with code 1
+- Reports and the cache now use the same scan ID
+- SARIF properties follow the 2.1.0 naming
 
 ## [0.5.3] — 2026-10-26
 

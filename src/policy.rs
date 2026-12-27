@@ -24,10 +24,12 @@ use std::path::{Path, PathBuf};
 
 /// Configuration for Policy-as-Code evaluation (also defined in config.rs).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PolicyConfig {
     /// Master switch — policy evaluation is opt-in (default: false)
     pub enabled: bool,
-    /// Directory containing .rego policy files (default: ".apeguard/policies")
+    /// Directory containing .rego policy files (default: ".apeguard/policies").
+    /// A relative one starts at the config file's folder, or else at the home folder.
     pub policy_dir: PathBuf,
 }
 

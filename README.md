@@ -11,16 +11,16 @@
 apeguard scan
 
 # Three reports, one scan:
-#   📋 technical.md  →  for engineers
-#   📊 executive.md  →  for leadership
-#   🗺️  roadmap.md   →  for engineering managers
+#   📋 technical-report.md  →  for engineers
+#   📊 executive-report.md  →  for leadership
+#   🗺️  roadmap-report.md   →  for engineering managers
 ```
 
 ---
 
 ## Features
 
-- **12-layer scanning pipeline** — Secrets → SAST → SCA → Container → DAST → IaC → SBOM in a single command
+- **12-layer scanning pipeline** — secrets, SAST, SCA, container, DAST, IaC, SBOM, context drift, MCP security, Terraform, AWS S3 and TLS. Layers 1–4 run by default; choose others with `--layers`
 - **Unified Zero Trust Framework mapping** — Every finding maps to the 12-pillar [UZTF](https://github.com/pirateape/unified-zero-trust-framework) with maturity scoring (Baseline → Advanced → Adaptive). Builds on the CISA Zero Trust Maturity Model as a foundational stepping stone.
 - **Multi-audience reports** — Technical (engineers), Executive (leadership), Roadmap (EMs)
 - **Multi-format output** — Markdown, JSON, SARIF, HTML
@@ -29,7 +29,9 @@ apeguard scan
 - **Risk scoring engine** — 6-dimension unified risk score (severity, confidence, context, attack chains, ZT pillar coverage, AI grade) for every finding + per-scanner health metrics
 - **Architecture risk diagram** — Auto-generated Mermaid diagram of component risks
 - **Caching** — SQLite-backed scan cache with TTL-based pruning avoids re-scanning unchanged targets
-- **LLM remediation** — Ollama-powered remediation suggestions (local, no data exfiltration)
+- **LLM remediation** — Ollama-powered remediation suggestions (local, off unless `llm.enabled` is set)
+- **Policy-as-Code** — Rego policies that block, escalate, downgrade, flag or tag findings (`--policy`), with a built-in container and Kubernetes hardening pack
+- **STRIDE coverage** — Shows which threat categories your findings cover (`--stride`)
 - **MCP server** — Model Context Protocol (MCP) server for AI agent integration
 - **100% local** — No SaaS, no telemetry, no data leaves your machine
 - **Zero-cost toolchain** — Gitleaks (MIT) + Semgrep CE (LGPL-2.1) + Trivy (Apache 2.0) + Nuclei (MIT)
@@ -58,6 +60,7 @@ brew install trivy
 # DAST / dynamic scanning (Layer 5 — optional)
 brew install nuclei
 # or: https://github.com/projectdiscovery/nuclei/releases
+# OWASP ZAP also runs in this layer when `zap-cli` is installed
 
 # IaC misconfiguration scanning (Layer 6 — optional)
 pip install checkov
@@ -71,8 +74,10 @@ brew install syft
 ### From source (Rust)
 
 ```bash
-cargo install apeguard
+cargo install --git https://github.com/pirateape/ape-guard
 ```
+
+ApeGuard isn't published on crates.io.
 
 ### From GitHub Releases
 
@@ -87,10 +92,14 @@ sudo mv apeguard-x86_64-unknown-linux-gnu /usr/local/bin/apeguard
 
 ### Docker
 
+There is no published image. Build it from a clone of this repository:
+
 ```bash
-docker pull ghcr.io/pirateape/ape-guard:latest
-docker run --rm -v "$PWD:/target" ghcr.io/pirateape/ape-guard scan /target
+docker build -t apeguard .
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/target" apeguard scan
 ```
+
+The reports are written to `.apeguard/reports` in the current folder. The image has Gitleaks, Semgrep, Trivy and Nuclei. The other scanners are reported as not run.
 
 ---
 
@@ -106,13 +115,13 @@ apeguard scan
 # Run specific layers only
 apeguard scan --layers 1,2,3
 
-# Scan a container image
+# Scan a container image (layer 4)
 apeguard scan --container nginx:latest
 
-# Scan a web target (enables DAST with Nuclei)
-apeguard scan --web https://example.com
+# Scan a web target with Nuclei and ZAP (layer 5 must be selected, can take up to 30 minutes)
+apeguard scan --layers 5 --web https://example.com
 
-# Generate HTML report instead of markdown
+# Generate an HTML report as well as markdown
 apeguard scan --format md,html
 
 # Fail CI if high-severity findings found
@@ -138,8 +147,8 @@ apeguard report
 | Command       | Description                                                                      |
 | ------------- | -------------------------------------------------------------------------------- |
 | `scan`        | Run a full security assessment on a target directory, container, or web endpoint |
-| `report`      | Regenerate reports from a cached scan                                            |
-| `compare`     | Diff findings between two scan snapshots                                         |
+| `report`      | Regenerate reports from the last scan of a folder, or without one, of any folder |
+| `compare`     | Show which findings two saved scans don't have in common                         |
 | `init`        | Create a `.apeguard.yaml` configuration file                                     |
 | `config`      | Show or validate the current configuration                                       |
 | `version`     | Display version and scanner availability status                                  |
@@ -149,18 +158,25 @@ apeguard report
 
 ### Scan options
 
-| Option         | Description                                                                                                     |
-| -------------- | --------------------------------------------------------------------------------------------------------------- |
-| `--layers`     | Scanner layers to run: `1` (secrets), `2` (SAST), `3` (SCA), `4` (container), `5` (DAST), `6` (IaC), `7` (SBOM) |
-| `--web`        | Web target URL — enables DAST scanning via Nuclei                                                               |
-| `--container`  | Container image(s) to scan (repeatable)                                                                         |
-| `--severity`   | Minimum finding severity threshold                                                                              |
-| `--format`     | Output format(s): `md`, `json`, `sarif`, `html`, `pdf` (placeholder)                                            |
-| `--reports`    | Report type(s): `tech`, `exec`, `roadmap`                                                                       |
-| `--fail-on`    | Exit code behavior: `never`, `high`, `critical`                                                                 |
-| `--output-dir` | Report output directory (default: `.apeguard/reports`)                                                          |
-| `--grade`      | Enable AI adversarial grading — verified findings get confidence boost (requires Ollama)                        |
-| `--no-cache`   | Force a full re-scan, ignoring cache                                                                            |
+| Option            | Description                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------- |
+| `--layers`        | Scanner layers to run, `1`–`12` (default: `1,2,3,4`). See [Layer Model](#layer-model)    |
+| `--web`           | Web target URL for DAST scanning. Needs `--layers 5`                                     |
+| `--container`     | Container image(s) to scan (repeatable)                                                  |
+| `--severity`      | Minimum finding severity: `all`, `info`, `low`, `medium`, `high`, `critical`             |
+| `--format`        | Output format(s): `md`, `json`, `sarif`, `html`. The markdown reports are always written |
+| `--reports`       | Report type(s): `tech`, `exec`, `roadmap`                                                |
+| `--fail-on`       | Exit code behavior: `never`, `high`, `critical`                                          |
+| `--ci`            | Same as `--fail-on high`, unless `--fail-on` is set                                      |
+| `--output-dir`    | Report output directory (default: `.apeguard/reports`)                                   |
+| `--strict`        | Also report secrets and code problems that a comment in the code excludes                |
+| `--resume`        | Continue the last scan of the same target with the same options, skipping what completed |
+| `--grade`         | Enable AI adversarial grading. Rejected findings are dropped (requires Ollama)           |
+| `--policy`        | Apply Rego policies. The built-in hardening pack is used if the policy folder has none   |
+| `--policy-dir`    | Folder with `.rego` files (default: `~/.apeguard/policies`)                              |
+| `--context-drift` | Also check `AGENTS.md`, `CLAUDE.md` and Cursor rules against the code (adds layer 8)     |
+| `--stride`        | Add STRIDE threat model coverage to the reports                                          |
+| `--no-cache`      | Don't use the scan cache or record the scan in it                                        |
 
 ### Exit codes
 
@@ -183,15 +199,25 @@ Layer  1  Secrets        Gitleaks + TruffleHog   regex/entropy secret detection
 Layer  2  SAST           Semgrep                 static analysis (40+ languages)
 Layer  3  SCA            Trivy                   filesystem dependency vulnerabilities
 Layer  4  Container      Trivy image             container image vulnerabilities
-Layer  5  DAST           Nuclei                  dynamic web / template scanning
+Layer  5  DAST           Nuclei + OWASP ZAP      dynamic web / template scanning
 Layer  6  IaC            Checkov                 Terraform / K8s / CloudFormation misconfig
 Layer  7  SBOM           Syft                    software bill of materials inventory
 Layer  8  Config drift   ContextDrift (native)   agent-context vs repository drift
-Layer  9  MCP security   snyk-agent-scan / mcp-scan  MCP server & tool poisoning audit
-Layer 10  Terraform IaC  Checkov / tfsec / Terrascan  Terraform-specific analysis
-Layer 11  AWS S3         aws / prowler           S3 bucket permission audit
-Layer 12  TLS certs      openssl                 TLS certificate inspection
+Layer  9  MCP security   native                  MCP configs in the folder: poisoning, http:// servers
+Layer 10  Terraform IaC  Checkov                 Terraform files only (layer 6 has all IaC)
+Layer 11  AWS S3         aws                     public buckets in your AWS account
+Layer 12  TLS certs      openssl                 expired certificate files in the folder
 ```
+
+Layer 11 is the only one of layers 6–12 that doesn't look at the scanned folder. It uses your AWS credentials and only reads.
+
+Settings files for the scanners in the scanned code, such as `.gitleaks.toml`, `.semgrepignore` or `.trivyignore`, have no effect, so that the code can't hide its own problems. To use your own Gitleaks settings, set `GITLEAKS_CONFIG` to a file you trust. Comments that accept a single line, such as `gitleaks:allow` or `nosemgrep`, still work.
+
+For code you don't trust, add `--strict`: it also reports what these comments exclude in Gitleaks and Semgrep. It doesn't cover comments for the other scanners, such as `trufflehog:ignore`, `trivy:ignore` and `checkov:skip`.
+
+### Hidden findings
+
+Findings in test, vendor and build folders are left out of the reports, and the summary says how many. Secrets are always reported, also in test code. Change this in the `filters` section of the [configuration](#configuration).
 
 ### Pipeline
 
@@ -203,6 +229,7 @@ Target
   trivy ────────┤
   container ────┤
   nuclei ───────┤
+  zap ──────────┤
   checkov ──────┤
   syft ─────────┤
   context_drift ┤
@@ -212,11 +239,11 @@ Target
   tls ──────────┘
         │
         ▼
+  Cross-reference ── links findings at the same file and line
+        ▼
   Deduplication ──── (file, line, rule_id) composite key
         ▼
   Reachability ───── reachability filter from entry points
-        ▼
-  Cross-reference ── attack chain builder
         ▼
   False-positive ─── FP filter
         ▼
@@ -224,17 +251,19 @@ Target
         ▼
   Adversarial grade ─ prove-FP verification (--grade)
         ▼
+  Zero Trust ─────── 12-pillar UZTF v2.0 scorecard
+        ▼
   Severity filter
         ▼
   Policy-as-Code ─── Rego/OPA rules (--policy)
         ▼
-  Risk scoring ───── 6-dimension unified score (deterministic, always runs)
+  Attack chains ──── attack chain builder
         ▼
-  Zero Trust ─────── 12-pillar UZTF v2.0 scorecard
+  Risk scoring ───── 6-dimension unified score (deterministic, always runs)
         ▼
   STRIDE ─────────── threat-model coverage
         ▼
-  Reports ────────── technical.md / executive.md / roadmap.md (+ JSON/SARIF/HTML)
+  Reports ────────── technical / executive / roadmap (+ JSON/SARIF/HTML)
 ```
 
 ### Finding ID format
@@ -286,23 +315,23 @@ The scorecard shows pillar-by-pillar maturity with actionable gap analysis. For 
 
 ApeGuard generates three report types from every scan, stored in `.apeguard/reports/`:
 
-### Technical Report (`technical.md`)
+### Technical Report (`technical-report.md`)
 
 For **engineers**. Lists every finding with file location, severity, CWE/CVSS references, ZT pillars, MITRE ATT&CK tactics, attack chain cross-references, and remediation steps.
 
-### Executive Report (`executive.md`)
+### Executive Report (`executive-report.md`)
 
 For **leadership**. Risk posture summary, severity breakdown, Zero Trust scorecard, top risks, and trend indicators.
 
-### Roadmap Report (`roadmap.md`)
+### Roadmap Report (`roadmap-report.md`)
 
 For **engineering managers**. Prioritized remediation plan organized by time horizon (Immediate / Short-term / Long-term), organized by ZT pillar and severity.
 
 ### Additional Formats
 
-- **JSON** — Machine-readable output for CI/CD pipelines and tool integration
-- **SARIF 2.1** — Standardized format for GitHub Security tab and SARIF-compatible tooling
-- **HTML** — Self-contained dark-themed report with severity badges, ZT scorecard cards, and architecture diagram
+- **JSON** (`apeguard-report.json`) — Machine-readable output for CI/CD pipelines and tool integration
+- **SARIF 2.1** (`apeguard-report.sarif`) — Standardized format for GitHub Security tab and SARIF-compatible tooling
+- **HTML** (`apeguard-report.html`) — Self-contained dark-themed report with severity badges, ZT scorecard cards, and architecture diagram
 
 ---
 
@@ -311,28 +340,39 @@ For **engineering managers**. Prioritized remediation plan organized by time hor
 `apeguard init` creates `.apeguard.yaml`. Use it with `--config .apeguard.yaml`, or save it as `~/.apeguard.yaml` to use it for every scan. For security, ApeGuard doesn't load it from the scanned folder by itself:
 
 ```yaml
-layers:
-  - 1
-  - 2
-  - 3
+layers: [1, 2, 3, 4]
 severity: all
+strict: false # true = same as --strict
+report:
+  formats: [md]
+  types: [tech, exec, roadmap]
+output_dir: .apeguard/reports
 binaries:
   gitleaks: null # custom path, null = auto-detect in PATH
+  trufflehog: null
   semgrep: null
   trivy: null
-cache:
-  enabled: true
-  path: .apeguard/cache
-  ttl_hours: 24
-report:
-  formats:
-    - md
-  types:
-    - tech
-    - exec
-    - roadmap
-output_dir: .apeguard/reports
+  checkov: null
+  syft: null
+llm:
+  enabled: false # Ollama remediation suggestions
+  endpoint: http://localhost:11434
+  model: codellama
+filters:
+  exclude_test_files: true
+  exclude_vendor: true # also build output, such as dist and target
+  exclude_examples: false
+  exclude_paths: [] # your own: parts of a path. These also hide secrets
+policy:
+  enabled: false # same as --policy
+  policy_dir: .apeguard/policies # starts at the folder of this file
 ```
+
+`apeguard init` writes every available setting. The scan cache is kept in your user cache folder (`~/.cache/apeguard`, or `~/Library/Caches/apeguard` on macOS) unless `cache.path` is set.
+
+Policies are never read from the scanned folder unless you choose it, because they can hide findings. Without `policy_dir`, ApeGuard looks in `~/.apeguard/policies`.
+
+Command-line options win over `APEGUARD_LAYERS`, `APEGUARD_SEVERITY` and `APEGUARD_OUTPUT_DIR`, which win over the config file. A wrong value or a missing `--config` file is an error.
 
 ---
 
@@ -345,6 +385,12 @@ ApeGuard implements the [Model Context Protocol (MCP)](https://modelcontextproto
 apeguard serve
 ```
 
+Most MCP clients start the server themselves, with a configuration like this:
+
+```json
+{ "mcpServers": { "apeguard": { "command": "apeguard", "args": ["serve"] } } }
+```
+
 ### MCP Tools
 
 | Tool | Description |
@@ -354,7 +400,6 @@ apeguard serve
 | `scorecard` | Return the Zero Trust scorecard for the last scan |
 | `chains` | Return the attack-chain analysis for the last scan |
 | `arch_analysis` | Analyze architectural components and risks |
-| `initialize` / `tools/list` | Standard MCP handshake and tool enumeration |
 
 ### MCP Resources
 
@@ -363,12 +408,6 @@ apeguard serve
 | `apeguard://reports/latest` | Latest scan report (markdown) |
 | `apeguard://scorecard/latest` | Latest Zero Trust scorecard |
 
--------------------------------- | ----------------------------------------------------------- |
-| `apeguard://reports/{scan_id}`   | Full scan report                                            |
-| `apeguard://scorecard/{scan_id}` | Zero Trust scorecard                                        |
-| `apeguard://latest`              | Latest scan summary                                         |
-| `apeguard://arch_analysis`       | Architecture component risk assessment with Mermaid diagram |
-
 ---
 
 ## Development
@@ -376,7 +415,7 @@ apeguard serve
 ```bash
 # Clone and build
 git clone https://github.com/pirateape/ape-guard
-cd apeguard
+cd ape-guard
 cargo build
 
 # Run tests
@@ -399,17 +438,24 @@ src/
 ├── main.rs            # Entry point, CLI dispatch
 ├── cli.rs             # CLI argument parsing (clap)
 ├── config.rs          # YAML configuration loader
+├── orchestrate.rs     # Scan pipeline
 ├── mcp.rs             # MCP server implementation
 ├── scanner/
 │   ├── mod.rs         # Scanner trait + shared timeout helper
 │   ├── gitleaks.rs    # Layer 1: Secrets scanning
+│   ├── trufflehog.rs  # Layer 1: Secrets scanning
 │   ├── semgrep.rs     # Layer 2: SAST
 │   ├── trivy.rs       # Layer 3: Filesystem SCA
 │   ├── container.rs   # Layer 4: Container image scanning
 │   ├── dast.rs        # Layer 5: DAST (Nuclei)
+│   ├── zap.rs         # Layer 5: DAST (OWASP ZAP)
 │   ├── checkov.rs     # Layer 6: IaC misconfiguration scanning
 │   ├── syft.rs        # Layer 7: SBOM inventory
-│   └── arch.rs        # Architecture scanner (infrastructure/docs analysis)
+│   ├── context_drift/ # Layer 8: Context drift
+│   ├── mcp_security.rs # Layer 9: MCP security
+│   ├── terraform.rs   # Layer 10: Terraform IaC
+│   ├── aws_s3.rs      # Layer 11: AWS S3 buckets
+│   └── tls.rs         # Layer 12: TLS certificates
 ├── find/
 │   └── mod.rs         # Canonical finding, severity, scorecard, grade, risk types
 ├── normalize.rs       # ZT pillar mapping + MITRE ATT&CK
@@ -420,6 +466,11 @@ src/
 ├── report/
 │   └── mod.rs         # Report generator (markdown, JSON, SARIF, HTML)
 ├── dedup.rs           # Finding deduplication
+├── filter.rs          # False-positive suppression
+├── reachability.rs    # Import-graph reachability
+├── policy.rs          # Policy-as-Code (Rego)
+├── policy_pack.rs     # Built-in hardening policies
+├── stride.rs          # STRIDE coverage
 ├── cache.rs           # SQLite-backed scan cache
 └── llm.rs             # Ollama remediation
 ```
@@ -435,21 +486,26 @@ on: [push, pull_request]
 jobs:
   apeguard:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # needed to upload SARIF
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # required for Gitleaks PR scanning
       - name: Install scanners
         run: |
-          brew install gitleaks semgrep trivy
+          echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
+          /home/linuxbrew/.linuxbrew/bin/brew install gitleaks semgrep trivy
       - name: Install ApeGuard
-        run: cargo install apeguard
+        run: cargo install --git https://github.com/pirateape/ape-guard
       - name: Run security scan
         run: apeguard scan --fail-on high --format sarif
       - name: Upload SARIF to GitHub
+        if: always() # also when --fail-on stops the job
         uses: github/codeql-action/upload-sarif@v4
         with:
-          sarif_file: .apeguard/reports/*.sarif
+          sarif_file: .apeguard/reports/apeguard-report.sarif
 ```
 
 ---

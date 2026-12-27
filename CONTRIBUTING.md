@@ -4,9 +4,9 @@ Thanks for your interest in contributing.
 
 ## Before you start
 
-- **Bugs** — open a [Bug Report](https://github.com/pirateape/ApeGuard/issues/new?labels=bug&template=bug_report.md) with reproduction steps and scanner versions.
-- **Feature ideas** — open a [Feature Request](https://github.com/pirateape/ApeGuard/issues/new?labels=enhancement&template=feature_request.md) first to discuss before coding.
-- **Security vulnerabilities** — do **not** open a public issue. Report via [GitHub Security Advisories](https://github.com/pirateape/ApeGuard/security/advisories).
+- **Bugs** — open a [Bug Report](https://github.com/pirateape/ape-guard/issues/new?labels=bug&template=bug_report.md) with reproduction steps and scanner versions.
+- **Feature ideas** — open a [Feature Request](https://github.com/pirateape/ape-guard/issues/new?labels=enhancement&template=feature_request.md) first to discuss before coding.
+- **Security vulnerabilities** — do **not** open a public issue. Report via [GitHub Security Advisories](https://github.com/pirateape/ape-guard/security/advisories).
 
 ## Pull requests
 

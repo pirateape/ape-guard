@@ -51,7 +51,7 @@ fn load_cached_findings() -> anyhow::Result<Option<(String, Vec<CanonicalFinding
     }
     let cache = ScanCache::open(&cfg.cache.path)?;
     let _ = cache.enforce_ttl(cfg.cache.ttl_hours);
-    cache.get_latest_scan_findings()
+    cache.get_latest_scan_findings(None)
 }
 
 /// Whether every check of a cached scan ran, so that it can have a score
@@ -75,6 +75,9 @@ fn validate_mcp_target_path(target: &str) -> anyhow::Result<PathBuf> {
         .any(|c| matches!(c, std::path::Component::ParentDir))
     {
         anyhow::bail!("refusing target path containing parent traversal ('..'): {target}");
+    }
+    if !path.exists() {
+        anyhow::bail!("there is no file or folder '{target}'");
     }
     Ok(path)
 }
@@ -232,16 +235,8 @@ pub async fn serve() -> anyhow::Result<()> {
             continue;
         }
 
-        let response = match handle_request(&line).await {
-            Ok(resp) => resp,
-            Err(e) => json!({
-                "jsonrpc": "2.0",
-                "error": {
-                    "code": -32603,
-                    "message": format!("Internal error: {}", e)
-                },
-                "id": null
-            }),
+        let Some(response) = respond(&line).await else {
+            continue;
         };
 
         let output = serde_json::to_string(&response)?;
@@ -250,6 +245,38 @@ pub async fn serve() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// A JSON-RPC error answer
+fn error_response(id: &Value, code: i32, message: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "error": { "code": code, "message": message },
+        "id": id
+    })
+}
+
+/// The answer to one line from the client, or `None` when it mustn't get one: a
+/// notification (a message without an id), or an answer from the client.
+async fn respond(line: &str) -> Option<Value> {
+    let Ok(msg) = serde_json::from_str::<Value>(line) else {
+        return Some(error_response(&Value::Null, -32700, "Parse error"));
+    };
+    if !msg.is_object() {
+        return Some(error_response(&Value::Null, -32600, "Invalid request"));
+    }
+    let id = msg.get("id")?;
+    if msg.get("method").is_none() && (msg.get("result").is_some() || msg.get("error").is_some()) {
+        return None;
+    }
+    if !msg["method"].is_string() {
+        return Some(error_response(id, -32600, "Invalid request: no method"));
+    }
+    Some(
+        handle_request(line)
+            .await
+            .unwrap_or_else(|e| error_response(id, -32603, &format!("Internal error: {e}"))),
+    )
 }
 
 /// Handle a single JSON-RPC request line.
@@ -266,39 +293,39 @@ async fn handle_request(line: &str) -> anyhow::Result<Value> {
 
     match method.as_str() {
         "initialize" => Ok(handle_initialize(id, &params)),
-        "listTools" => Ok(handle_list_tools(id)),
-        "callTool" => handle_call_tool(id, &params).await,
+        "ping" => Ok(json!({ "jsonrpc": "2.0", "result": {}, "id": id })),
+        // `listTools` and `callTool` are the names ApeGuard used up to 2.0.0
+        "tools/list" | "listTools" => Ok(handle_list_tools(id)),
+        "tools/call" | "callTool" => handle_call_tool(id, &params).await,
         "resources/list" => Ok(handle_resource_list(id)),
         "resources/read" => Ok(handle_resource_read(id, &params)),
-        "notifications/initialized" => {
-            // No response for notifications
-            Ok(Value::Null)
-        }
-        _ => Ok(json!({
-            "jsonrpc": "2.0",
-            "error": {
-                "code": -32601,
-                "message": format!("Method not found: {}", method)
-            },
-            "id": id
-        })),
+        _ => Ok(error_response(
+            id,
+            -32601,
+            &format!("Method not found: {method}"),
+        )),
     }
 }
 
+/// Supported versions of the MCP specification, the latest first
+const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
 /// Handle initialize request.
 fn handle_initialize(id: &Value, params: &Value) -> Value {
-    let _protocol_version = params["protocolVersion"].as_str().unwrap_or("unknown");
-    // Support the current MCP specification version (2025-11-25)
-    let supported_version = "2025-11-25";
+    let requested = params["protocolVersion"].as_str().unwrap_or("unknown");
+    tracing::debug!(protocol_version = %requested, "MCP initialize request");
 
-    tracing::debug!(protocol_version = %_protocol_version, "MCP initialize request");
-
-    // Per MCP spec, respond with the version we support. Client decides compatibility.
+    // Per MCP spec: the requested version when supported, otherwise the latest one.
+    // What this server uses is the same in all of these versions.
+    let version = PROTOCOL_VERSIONS
+        .iter()
+        .find(|version| **version == requested)
+        .unwrap_or(&PROTOCOL_VERSIONS[0]);
 
     json!({
         "jsonrpc": "2.0",
         "result": {
-            "protocolVersion": supported_version,
+            "protocolVersion": version,
             "capabilities": {
                 "tools": {},
                 "resources": {}
@@ -312,7 +339,7 @@ fn handle_initialize(id: &Value, params: &Value) -> Value {
     })
 }
 
-/// Handle listTools request.
+/// Handle tools/list request.
 fn handle_list_tools(id: &Value) -> Value {
     json!({
         "jsonrpc": "2.0",
@@ -331,7 +358,7 @@ fn handle_list_tools(id: &Value) -> Value {
                             "layers": {
                                 "type": "array",
                                 "items": { "type": "number" },
-                                "description": "Scanner layers (1=secrets, 2=SAST, 3=SCA fs, 4=container image, 5=DAST, 6=IaC Checkov, 7=SBOM Syft)"
+                                "description": "Scanner layers (1=secrets, 2=SAST, 3=SCA fs, 4=container image, 5=DAST, 6=IaC Checkov, 7=SBOM Syft, 8=context drift, 9=MCP configs, 10=Terraform, 11=AWS S3 account, 12=TLS certificates)"
                             },
                             "container": {
                                 "type": "array",
@@ -345,7 +372,11 @@ fn handle_list_tools(id: &Value) -> Value {
                             "severity": {
                                 "type": "string",
                                 "enum": ["all", "info", "low", "medium", "high", "critical"],
-                                "description": "Minimum severity"
+                                "description": "Minimum severity of the findings returned (default all). The score covers all findings"
+                            },
+                            "strict": {
+                                "type": "boolean",
+                                "description": "Also report secrets and code problems that a comment in the code excludes, such as gitleaks:allow or nosemgrep. Use it for code you don't trust (default false)"
                             }
                         },
                         "required": ["target"]
@@ -360,7 +391,7 @@ fn handle_list_tools(id: &Value) -> Value {
                             "severity": {
                                 "type": "string",
                                 "enum": ["all", "critical", "high", "medium", "low", "info"],
-                                "description": "Filter by severity"
+                                "description": "Minimum severity of the findings returned (default all)"
                             },
                             "limit": {
                                 "type": "number",
@@ -404,24 +435,38 @@ fn handle_list_tools(id: &Value) -> Value {
     })
 }
 
-/// Handle callTool request.
+/// Handle tools/call request.
 async fn handle_call_tool(id: &Value, params: &Value) -> anyhow::Result<Value> {
-    let tool_name = params["name"]
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("Missing tool name"))?
-        .to_string();
+    let Some(tool_name) = params["name"].as_str() else {
+        return Ok(error_response(id, -32602, "Missing tool name"));
+    };
 
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
 
-    let result = match tool_name.as_str() {
-        "scan" => handle_scan_tool(&args).await?,
-        "findings" => handle_findings_tool(&args).await?,
-        "scorecard" => handle_scorecard_tool().await?,
-        "chains" => handle_chains_tool().await?,
-        "arch_analysis" => handle_arch_tool(&args).await?,
-        _ => json!({
-            "error": format!("Unknown tool: {}", tool_name)
-        }),
+    let result = match tool_name {
+        "scan" => handle_scan_tool(&args).await,
+        "findings" => handle_findings_tool(&args).await,
+        "scorecard" => handle_scorecard_tool().await,
+        "chains" => handle_chains_tool().await,
+        "arch_analysis" => handle_arch_tool(&args).await,
+        _ => {
+            let message = format!("Unknown tool: {tool_name}");
+            return Ok(error_response(id, -32602, &message));
+        }
+    };
+    // Per MCP spec, a tool that fails says so in its result
+    let result = match result {
+        Ok(result) => result,
+        Err(e) => {
+            return Ok(json!({
+                "jsonrpc": "2.0",
+                "result": {
+                    "content": [{ "type": "text", "text": format!("Error: {e}") }],
+                    "isError": true
+                },
+                "id": id
+            }));
+        }
     };
 
     // Serialize the result to JSON text
@@ -443,8 +488,32 @@ async fn handle_call_tool(id: &Value, params: &Value) -> anyhow::Result<Value> {
     }))
 }
 
+/// The `severity` argument of a tool, or `None` for all findings. A wrong value is
+/// an error, so that nobody takes the result for a filtered one.
+fn minimum_severity(args: &Value) -> anyhow::Result<Option<Severity>> {
+    let severity = match args.get("severity") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(value) => value.as_str().unwrap_or_default(),
+    };
+    Ok(Some(match severity {
+        "all" => return Ok(None),
+        "info" => Severity::Info,
+        "low" => Severity::Low,
+        "medium" => Severity::Medium,
+        "high" => Severity::High,
+        "critical" => Severity::Critical,
+        _ => anyhow::bail!("severity must be all, info, low, medium, high or critical"),
+    }))
+}
+
 /// Handle the scan tool.
 async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
+    let min_severity = minimum_severity(args)?;
+    let strict = match args.get("strict") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(strict)) => *strict,
+        Some(_) => anyhow::bail!("strict must be true or false"),
+    };
     let target = args["target"].as_str().unwrap_or(".");
 
     let layers: Vec<u8> = args["layers"]
@@ -508,6 +577,7 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
 
     // Build config and open cache for persistence
     let cfg = load_effective_config()?;
+    let strict = strict || cfg.strict;
     let cache = if cfg.cache.enabled {
         if let Ok(cache) = crate::cache::ScanCache::open(&cfg.cache.path) {
             let _ = cache.enforce_ttl(cfg.cache.ttl_hours);
@@ -526,20 +596,23 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
         syft::Syft, terraform::TerraformScanner, tls::TlsScanner, trivy::Trivy,
         trufflehog::Trufflehog, Scanner, ScannerResult,
     };
+    let target_path = validate_mcp_target_path(target)?;
     let mut scanners: Vec<Box<dyn Scanner>> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
 
     for layer in &layers {
         match layer {
             1 => {
-                scanners.push(Box::new(Gitleaks::with_binary(
-                    cfg.binaries.gitleaks.clone(),
-                )));
+                scanners.push(Box::new(
+                    Gitleaks::with_binary(cfg.binaries.gitleaks.clone()).strict(strict),
+                ));
                 scanners.push(Box::new(Trufflehog::with_binary(
                     cfg.binaries.trufflehog.clone(),
                 )));
             }
-            2 => scanners.push(Box::new(Semgrep::with_binary(cfg.binaries.semgrep.clone()))),
+            2 => scanners.push(Box::new(
+                Semgrep::with_binary(cfg.binaries.semgrep.clone()).strict(strict),
+            )),
             3 => {
                 scanners.push(Box::new(Trivy::with_mode_and_binary(
                     crate::scanner::trivy::TrivyMode::Vuln,
@@ -580,24 +653,24 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
             }
             8 => {
                 scanners.push(Box::new(
-                    context_drift::ContextDriftScanner::new(std::path::Path::new("."))
+                    context_drift::ContextDriftScanner::new(&target_path)
                         .with_unknown(cfg.context_drift.include_unknown)
                         .with_max_findings(cfg.context_drift.max_findings),
                 ));
             }
             9 => {
-                scanners.push(Box::new(McpScanner::new(".apeguard/mcp-config.json")));
+                scanners.push(Box::new(McpScanner));
             }
             10 => {
-                scanners.push(Box::new(TerraformScanner::new(".")));
+                scanners.push(Box::new(TerraformScanner::with_binary(
+                    cfg.binaries.checkov.clone(),
+                )));
             }
             11 => {
-                scanners.push(Box::new(AwsS3Scanner::new(".apeguard/aws-config.json")));
+                scanners.push(Box::new(AwsS3Scanner));
             }
             12 => {
-                scanners.push(Box::new(TlsScanner::new(&[
-                    "/etc/ssl/certs/ca-certificates.crt",
-                ])));
+                scanners.push(Box::new(TlsScanner));
             }
             _ => {
                 warnings.push(format!("Unknown layer: {}. Supported layers: 1-12.", layer));
@@ -605,7 +678,6 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
         }
     }
 
-    let target_path = validate_mcp_target_path(target)?;
     let mut all_findings: Vec<CanonicalFinding> = Vec::new();
     let mut scanners_used: Vec<String> = Vec::new();
     let mut scanners_not_run: Vec<crate::find::ScannerNotRun> = Vec::new();
@@ -673,20 +745,28 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
         });
     }
 
+    // Only the answer is filtered: the score and the saved scan cover everything
+    let reported: Vec<&CanonicalFinding> = deduped
+        .iter()
+        .filter(|f| min_severity.as_ref().is_none_or(|min| f.severity >= *min))
+        .collect();
+
     Ok(json!({
         "target": target,
         "requested_layers": layers,
+        "strict": strict,
         "container_images": container_images,
         "web_target": web_target,
         "warnings": warnings,
-        "total_findings": deduped.len(),
+        "total_findings": reported.len(),
+        "unfiltered_total": deduped.len(),
         "scanners_used": scanners_used,
         "scanners_not_run": scanners_not_run,
         "complete": complete,
         "attack_chains": chains.len(),
         "zt_score": complete.then_some(scorecard.overall_score),
         "zt_max_score": scorecard.max_score,
-        "findings": deduped.iter().map(|f| json!({
+        "findings": reported.iter().map(|f| json!({
             "id": f.id,
             "scanner": format!("{:?}", f.scanner),
             "rule": f.rule_id,
@@ -700,6 +780,7 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
 
 /// Handle the findings tool — returns cached findings.
 async fn handle_findings_tool(args: &Value) -> anyhow::Result<Value> {
+    let min_severity = minimum_severity(args)?;
     let cached = load_cached_findings()?;
     let (_, findings) = match cached {
         Some(s) => s,
@@ -711,31 +792,13 @@ async fn handle_findings_tool(args: &Value) -> anyhow::Result<Value> {
         }
     };
 
-    // Apply severity filter
-    let severity_filter = args["severity"].as_str().unwrap_or("all");
-    let min_severity = match severity_filter {
-        "critical" => Severity::Critical,
-        "high" => Severity::High,
-        "medium" => Severity::Medium,
-        "low" => Severity::Low,
-        "info" => Severity::Info,
-        _ => Severity::Info, // "all" — include everything
-    };
-
-    // Save total before potential move
-    let unfiltered_total = &findings.len();
-
-    let filtered: Vec<_> = if severity_filter == "all" {
-        findings
-    } else {
-        findings
-            .into_iter()
-            .filter(|f| f.severity >= min_severity)
-            .collect()
-    };
+    let unfiltered_total = findings.len();
+    let filtered = findings
+        .into_iter()
+        .filter(|f| min_severity.as_ref().is_none_or(|min| f.severity >= *min));
 
     let limit = args["limit"].as_u64().unwrap_or(50) as usize;
-    let truncated: Vec<_> = filtered.into_iter().take(limit).collect();
+    let truncated: Vec<_> = filtered.take(limit).collect();
 
     Ok(json!({
         "total": truncated.len(),
@@ -1105,7 +1168,7 @@ mod tests {
 
     #[test]
     fn test_handle_list_tools_valid() {
-        let line = r#"{"jsonrpc":"2.0","method":"listTools","id":1}"#;
+        let line = r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#;
         let result = tokio::runtime::Runtime::new()
             .expect("mcp test: failed to create tokio runtime")
             .block_on(handle_request(line));

@@ -33,7 +33,7 @@ positives never reach reports, the ZT scorecard, or CI fail-on checks.
 ## Boundary
 
 - **Allowed deps:** `config::FilterConfig`, `find::{CanonicalFinding, Confidence,
-  GradeVerdict, Severity}`, `std::path::Path`.
+  GradeVerdict, ScannerType, Severity}`, `std::path::Path`.
 - **Forbidden reaches:** must not import `orchestrate`, `scanner`, `report`, `cli`, `main`.
 
 ## Invariants
@@ -41,6 +41,10 @@ positives never reach reports, the ZT scorecard, or CI fail-on checks.
 - All filters opt-in; by default `exclude_test_files=true`, `exclude_vendor=true`,
   `exclude_examples=false`, `require_cross_scanner_for_low=false`, `min_confidence=0`,
   `min_severity=None`.
+- The built-in exclusions compare whole folder names, and only below the scanned folder (`target`).
+- They never hide secrets (`CanonicalFinding::is_secret`), nor website and image findings, whose location
+  isn't a source file. `exclude_paths` is the user's own choice and applies to everything.
+- The number removed goes into `ScanSummary.findings_hidden`, so that nothing is hidden silently.
 - `FilterConfig` is owned by `config.rs`; `filter.rs` reads it (read-only direction).
 
 ## Tests

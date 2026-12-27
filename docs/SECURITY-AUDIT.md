@@ -1,7 +1,7 @@
 # ApeGuard Security Self-Audit Checklist
 
 > Prepared for OpenSSF Best Practices Badge — Silver Level
-> Date: 2026-10-25
+> Date: 2026-10-25, corrected 2026-12-22 for v2.0.0
 > Status: Self-audit (internal) — external review still needed
 
 This document provides a structured self-audit of ApeGuard's security posture.
@@ -49,14 +49,14 @@ It serves as groundwork for a formal external security review.
 | 4.1 | No panics on invalid input | ✅ | `Result` types throughout; bounded 1 MiB JSON-RPC line reader |
 | 4.2 | No sensitive data in error messages | ✅ | Error messages sanitized |
 | 4.3 | Graceful degradation | ✅ | Scanners fail/timeout independently via `run_command_with_timeout` |
-| 4.4 | No unwrap() in production paths | ✅ | 0 clippy warnings; `expect()` only in tests |
+| 4.4 | No unwrap() in production paths | ✅ | No `unwrap()`; a few `expect()` calls on fixed regular expressions in `src/scanner/context_drift/` |
 
 ## 5. Logging & Audit
 
 | # | Check | Status | Evidence |
 |---|-------|--------|----------|
 | 5.1 | Security events logged | ✅ | Scan results, findings, policy actions |
-| 5.2 | No sensitive data in logs | ✅ | No secrets logged |
+| 5.2 | No sensitive data in logs | ✅ | Findings about secrets keep only their kind, file and line in reports, the findings log and the cache (since v2.0.0) |
 | 5.3 | Audit trail for scan operations | ✅ | SQLite cache (`src/cache.rs`) records scan history |
 | 5.4 | Log injection prevention | ✅ | Structured logging via `tracing` |
 
@@ -65,7 +65,7 @@ It serves as groundwork for a formal external security review.
 | # | Check | Status | Evidence |
 |---|-------|--------|----------|
 | 6.1 | Reproducible builds | ✅ | CI `reproducible-build` job |
-| 6.2 | Signed releases & provenance | ✅ | GPG signing + SLSA provenance (`actions/attest-build-provenance`) in `release.yml` |
+| 6.2 | Signed releases & provenance | ⚠️ | SLSA provenance (`actions/attest-build-provenance`) in `release.yml`. GPG signing is skipped unless the `GPG_PRIVATE_KEY` secret is set; v2.0.0 has no signature files |
 | 6.3 | SBOM generation | ✅ | Layer 7 (`syft`) SBOM generation |
 | 6.4 | Dependency pinning & source restriction | ✅ | `Cargo.lock` committed; `unknown-registry = "deny"` and `unknown-git = "deny"` in `deny.toml` |
 | 6.5 | Container binary checksum verification | ✅ | SHA-256 verification for scanner tarballs in `Dockerfile` |
@@ -77,7 +77,7 @@ It serves as groundwork for a formal external security review.
 | 7.1 | Documented vuln reporting process | ✅ | `SECURITY.md` |
 | 7.2 | Private vuln reporting available | ✅ | GitHub Security Advisories |
 | 7.3 | Response time commitment | ✅ | `SECURITY.md`: 48 hours |
-| 7.4 | CVE assignment process | ✅ | Documented in `SECURITY.md` |
+| 7.4 | CVE assignment process | ✅ | Documented in `GOVERNANCE.md` |
 | 7.5 | Security advisories published | ✅ | GitHub Security tab |
 
 ## 8. External Review Readiness
@@ -88,7 +88,7 @@ It serves as groundwork for a formal external security review.
 | 8.2 | Threat model documented | ✅ | STRIDE threat model (`src/stride.rs`) + Zero Trust UZTF v2.0 (`src/normalize.rs`) |
 | 8.3 | Penetration test | ❌ | Needs external test |
 | 8.4 | Code review by external party | ❌ | Needs external review |
-| 8.5 | Fuzzing campaign | ⚠️ | Planned via `cargo-fuzz` / `proptest` (tracked in `todo.md`) |
+| 8.5 | Fuzzing campaign | ⚠️ | Planned via `cargo-fuzz` / `proptest` ; not in CI yet |
 
 ---
 
