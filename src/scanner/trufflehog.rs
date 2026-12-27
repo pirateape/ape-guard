@@ -77,7 +77,8 @@ impl Scanner for Trufflehog {
             "--no-update",
             "--no-verification",
         ];
-        crate::scanner::run_command_with_timeout(&self.binary, &args, 120).await
+        // Folders with build files can be many gigabytes
+        crate::scanner::run_command_with_timeout(&self.binary, &args, 1800).await
     }
 
     fn parse_output(&self, raw: &[u8]) -> Result<Vec<CanonicalFinding>, ScannerError> {
