@@ -40,7 +40,11 @@ The release workflow triggers automatically on `v*` tags and:
 
 ### 4. Homebrew Tap
 
-The release workflow does this. If it failed, run the "Update Homebrew Tap" workflow with the tag, or by hand:
+The release workflow does this, with the `HOMEBREW_TAP_DEPLOY_KEY` secret: the private half of a deploy key of
+`pirateape/homebrew-tap` that has write access. To replace it, add a new key there and save its private half as the
+secret. To test it, run the "Update Homebrew Tap" workflow with the tag of the last release, which changes nothing.
+
+If the update failed, run that workflow with the tag, or do it by hand:
 
 ```bash
 # Compute new SHA256
