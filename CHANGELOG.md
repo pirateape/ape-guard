@@ -4,6 +4,10 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- TruffleHog (layer 1) stopped after 2 minutes, which is too short for folders with many gigabytes, such as build files. The limit is now 30 minutes
+
 ## [2.1.0] — 2026-12-27
 
 ### Removed

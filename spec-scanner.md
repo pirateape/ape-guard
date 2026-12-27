@@ -26,7 +26,7 @@ The directory holds 13 scanner implementations, each wrapping an external CLI or
 Rust logic:
 
 - `gitleaks.rs` — Gitleaks secrets (Layer 1)
-- `trufflehog.rs` — TruffleHog secrets (Layer 1), with `--no-verification`, so that no secret leaves the machine
+- `trufflehog.rs` — TruffleHog secrets (Layer 1); at most 30 minutes; with `--no-verification`, so that no secret leaves the machine
 - `semgrep.rs` — Semgrep SAST (Layer 2)
 - `trivy.rs` — Trivy in 3 modes: Vuln (SCA, Layer 3), Secret (Layer 3), Misconfig
   (Layer 3), plus Container mode (Layer 4)
