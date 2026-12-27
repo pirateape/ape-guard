@@ -37,7 +37,7 @@ This is the crate's dependency root: it imports nothing from the rest of apeguar
   title, description, location, cwe, cvss, remediation, evidence, tags, zt_pillars,
   cross_refs, grade, risk_score, reachable.
 - `ScannerType` — Gitleaks, Trufflehog, Semgrep, Trivy{_Vuln,_Secret,_Misconfig,_Container},
-  Checkov, Syft, Nuclei, Zap, Architecture, ContextDrift, McpSecurity, TerraformIaC,
+  Checkov, Syft, Nuclei, Zap (only in saved scans of versions before 2.1.0), Architecture, ContextDrift, McpSecurity, TerraformIaC,
   AwsS3, TlsCertificate, Custom.
 - `Severity` / `Confidence` — ordered enums (Info < Low < Medium < High < Critical).
 - `ZeroTrustScorecard` — 12 UZTF pillars, per-pillar score (0–100), overall (0–1200),

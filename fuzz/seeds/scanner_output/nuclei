@@ -1,0 +1,1 @@
+{"template-id": "t", "info": {"name": "n", "severity": "high", "description": "d", "tags": ["a"], "reference": ["r"]}, "type": "http", "host": "h", "matched-at": "https://example.com/x", "matcher-name": "m"}

@@ -4,7 +4,16 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+## [2.1.0] — 2026-12-27
+
+### Removed
+
+- OWASP ZAP in layer 5. It needed `zap-cli`, which has had no release since 2018. Nuclei still checks websites, and saved scans with ZAP findings can still be read
+
 ### Changed
+
+- Saved scans are kept for 90 days instead of 24 hours, so you can compare with last week. A `cache.ttl_hours` in your config file still wins, **also the 24 that `apeguard init` used to write**
+- The MCP `scan` tool runs the same scan as the command. It now uses your filters, policies and `store_findings`, and returns `risk_score` and `findings_hidden`
 
 - `Cargo.lock` is committed, so builds use the tested dependency versions
 - `APEGUARD_LAYERS` with something other than numbers is an error. It was skipped silently before
@@ -29,6 +38,7 @@ All notable changes to ApeGuard are documented here.
 
 ### Fixed
 
+- Layer 4 ignored `binaries.trivy`, and `apeguard version` ignored every path in `binaries`. `version` now also lists TruffleHog
 - **Real findings were hidden.** Secrets in test code were left out, as was everything in folders with names like `latest`, or below a folder like `build` that contains the project. `exclude_test_files: false` had no effect. **Expect more findings**
 - `--resume` could use the results of another folder, website or image, and skipped a container scan when only some images had been checked
 - Nuclei (layer 5) never worked with current versions, because of a removed option, wrong field names and a limit of 2 minutes. The limit is now 30 minutes, as a full check often takes more than 5

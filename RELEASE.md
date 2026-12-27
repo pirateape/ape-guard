@@ -80,6 +80,7 @@ ApeGuard follows [Semantic Versioning](https://semver.org/):
 
 | Version | Date       | Highlights                                                                                                          |
 | ------- | ---------- | ------------------------------------------------------------------------------------------------------------------- |
+| 2.1.0   | 2026-12-27 | Findings that were hidden are reported, `--strict`, Nuclei and layers 9–12 repaired, MCP works with standard clients     |
 | 2.0.0   | 2026-12-20 | Incomplete scans are never reported as clean, no secrets in reports, config of the scanned folder is not loaded     |
 | 1.0.0   | 2026-11-15 | First stable release                                                                                                |
 | 0.5.3   | 2026-10-26 | UZTF v2.0 (12 pillars), MCP/policy/LLM security hardening, CI gates (DCO/coverage/deny/reproducible), dependency advisories cleared |

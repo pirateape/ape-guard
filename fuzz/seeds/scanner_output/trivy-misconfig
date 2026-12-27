@@ -1,0 +1,1 @@
+{"Results": [{"Target": "Dockerfile", "Misconfigurations": [{"Type": "d", "ID": "DS002", "AVDID": "AVD-DS-0002", "Title": "t", "Description": "d", "Message": "m", "Resolution": "r", "Severity": "HIGH", "Status": "FAIL", "CauseMetadata": {"StartLine": 1, "EndLine": 2}}]}]}

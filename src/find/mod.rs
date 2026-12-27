@@ -85,8 +85,8 @@ pub struct ScannerNotRun {
 
 /// Whether a requested check was done by no scanner at all.
 ///
-/// Gitleaks and TruffleHog both look for secrets, and Nuclei and ZAP both test a
-/// website, so one of each pair is enough. Every other scanner has its own check.
+/// Gitleaks and TruffleHog both look for secrets, so one is enough. So were Nuclei
+/// and ZAP in saved scans of versions before 2.1.0. Every other scanner has its own check.
 pub fn has_unchecked_area(completed: &[String], not_run: &[ScannerNotRun]) -> bool {
     fn area(scanner: &str) -> &str {
         match scanner {
@@ -189,7 +189,7 @@ pub enum ScannerType {
     Checkov,
     Syft,
     Nuclei,
-    Zap,
+    Zap, // Only in saved scans of versions before 2.1.0
     ContextDrift,
     McpSecurity,    // Layer 9: MCP security scanning
     TerraformIaC,   // Layer 10: Terraform IaC scanning

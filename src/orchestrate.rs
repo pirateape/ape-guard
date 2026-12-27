@@ -32,8 +32,8 @@ use crate::report;
 use crate::scanner::{
     aws_s3::AwsS3Scanner, checkov::Checkov, container::ContainerScanner, context_drift,
     dast::DastScanner, gitleaks::Gitleaks, mcp_security::McpScanner, semgrep::Semgrep, syft::Syft,
-    terraform::TerraformScanner, tls::TlsScanner, trivy::Trivy, trufflehog::Trufflehog,
-    zap::ZapScanner, Scanner, ScannerResult,
+    terraform::TerraformScanner, tls::TlsScanner, trivy::Trivy, trufflehog::Trufflehog, Scanner,
+    ScannerResult,
 };
 use crate::score;
 use crate::stride;
@@ -53,6 +53,8 @@ pub(crate) struct ScanOutput {
     pub scanners_not_run: Vec<find::ScannerNotRun>,
     /// A requested check was done by no scanner
     pub has_unchecked_area: bool,
+    /// How many findings the `filters` settings left out
+    pub findings_hidden: u32,
     pub attack_chains: Vec<AttackChain>,
     pub zt_scorecard: ZeroTrustScorecard,
     pub reachability_result: reachability::ReachabilityResult,
@@ -60,6 +62,28 @@ pub(crate) struct ScanOutput {
     pub stride_result: Option<stride::StrideResult>,
     pub fail_threshold_reached: bool,
     pub cache: cache::ScanCache,
+}
+
+impl ScanOutput {
+    /// Save the scan, so that `report`, `compare` and the MCP tools can use it
+    pub(crate) fn save(&self, target: &str, cfg: &config::Config) {
+        if !cfg.cache.enabled {
+            return;
+        }
+        if let Err(e) = self.cache.record_scan(cache::RecordScanInput {
+            scan_id: &self.scan_id,
+            target,
+            started_at: &self.started_at,
+            completed_at: &chrono::Utc::now().to_rfc3339(),
+            total_findings: self.findings.len() as u32,
+            scanners_used: &self.scanners_used,
+            scanners_not_run: &self.scanners_not_run,
+            findings: &self.findings,
+            store_findings: cfg.cache.store_findings,
+        }) {
+            tracing::warn!("Failed to record scan in cache: {}", e);
+        }
+    }
 }
 
 /// Arguments for a scan operation, grouped to avoid too-many-arguments lint
@@ -431,13 +455,15 @@ pub(crate) async fn run_scan(
             }
             4 => {
                 for image in &containers {
-                    scanners.push(Box::new(ContainerScanner::new(image)));
+                    scanners.push(Box::new(ContainerScanner::new(
+                        image,
+                        cfg.binaries.trivy.clone(),
+                    )));
                 }
             }
             5 => {
                 if let Some(url) = &web_target {
                     scanners.push(Box::new(DastScanner::new(url)));
-                    scanners.push(Box::new(ZapScanner::new(url)));
                 }
             }
             6 => {
@@ -872,6 +898,7 @@ pub(crate) async fn run_scan(
 
     Ok(ScanOutput {
         scan_id,
+        findings_hidden,
         findings: final_findings,
         findings_jsonl_path,
         started_at,

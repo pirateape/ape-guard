@@ -1,11 +1,14 @@
 [package]
 name = "apeguard"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 description = "One-command security posture assessment — layered scans, zero trust mapping, 3-audience reports"
 authors = ["APE-Brain"]
 license = "Elastic-2.0"
 repository = "https://github.com/pirateape/ape-guard"
+
+[workspace]
+members = ["fuzz"]
 
 [dependencies]
 # CLI

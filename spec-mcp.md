@@ -27,9 +27,8 @@ diagram), plus standard `initialize`, `ping`, `tools/list` and `tools/call`. Exp
 - **Allowed deps:** `find::{CanonicalFinding, ZeroTrustScorecard, AttackChain, ...}`,
   `cache::ScanCache`, `report`, `chain`, `normalize`, `arch`, `tokio`, `serde`,
   `serde_json`, `std::path::{Path, PathBuf}`, `anyhow`, `tracing`.
-  Also `config` and `cli` (to load the config), `scanner` and `dedup` (it runs its own, shorter pipeline).
-- **Forbidden reaches:** must not import `main`, `orchestrate` (it is a separate
-  command entry point owned by `main.rs`).
+  Also `config` and `cli` (to load the config), `orchestrate::run_scan` and `scanner::TempFolder`.
+- **Forbidden reaches:** must not import `main`, or run scanners itself.
 
 ## Notes
 
@@ -39,6 +38,8 @@ diagram), plus standard `initialize`, `ping`, `tools/list` and `tools/call`. Exp
 - A tool that fails gives a result with `isError`. An unknown tool or method is a JSON-RPC error.
 - MCP server is a standalone command; `main.rs` dispatches to `mcp::serve()`.
 - Resources read the latest scan from `ScanCache`.
+- `scan` uses the same pipeline as the command (`run_scan`), with the filters and policies of the config file.
+  Its report files go to a temporary folder. `findings_hidden` counts what the filters left out.
 - `severity` filters only the answer of `scan`: the score, the attack chains and the saved scan cover all
   findings, and `unfiltered_total` counts them. A wrong value is an error (`minimum_severity`).
 - `strict` in `scan` works like `--strict`, and is also on when the config file says so.

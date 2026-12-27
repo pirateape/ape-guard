@@ -24,18 +24,17 @@ applies the analysis stages in order: normalize → cross-reference → deduplic
 reachability → FP filter → LLM remediation → adversarial grading → post-grade rejection →
 ZT scorecard → severity filter → policy-as-code → fail-on check → attack chains → risk
 scoring → STRIDE → report generation. It also holds `ScanArgs` (pipeline arguments) and
-`ScanOutput` (all data main.rs needs for reporting/exit codes), plus helpers
+`ScanOutput` (all data `main.rs` and `mcp.rs` need; `save` records the scan in the cache), plus helpers
 `filter_by_severity`, `load_completed_scanners`, `load_previous_findings`,
 `check_fail_on`, `generate_summary_report`.
 
 ## Boundary
 
 - **Allowed deps:** `cli`, `config`, `cache`, `chain`, `dedup`, `filter`, `find`,
-  `grade`, `llm`, `normalize`, `policy`, `reachability`, `report`, `scanner` (all 14
+  `grade`, `llm`, `normalize`, `policy`, `reachability`, `report`, `scanner` (all 13
   impls), `score`, `stride`, `tokio`, `futures`, `sha2`, `chrono`, `serde_json`,
   `std::fs`, `tracing`.
-- **Forbidden reaches:** must not be imported by `main.rs` for anything other than
-  `run_scan`; leaf analysis modules must not import orchestrate (no cycles).
+- **Forbidden reaches:** `main.rs` and `mcp.rs` import it only for `run_scan` and its arguments and result; leaf analysis modules must not import orchestrate (no cycles).
 
 ## Pipeline invariants
 
@@ -60,4 +59,4 @@ scoring → STRIDE → report generation. It also holds `ScanArgs` (pipeline arg
 ## Open questions
 
 - `ScanOutput` and `ScanArgs` are `#[expect(dead_code)]` — confirm they are still the
-  intended contract with `main.rs`.
+  intended contract with `main.rs` and `mcp.rs`.
