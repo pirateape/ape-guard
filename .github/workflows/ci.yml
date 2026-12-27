@@ -147,6 +147,9 @@ jobs:
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # The prebuilt cargo-fuzz defaults to musl, which the address sanitizer can't use
+      FUZZ_TARGET: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -166,14 +169,14 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
       - name: Build fuzz targets
-        run: cargo +nightly fuzz build --verbose
+        run: cargo +nightly fuzz build --target "$FUZZ_TARGET"
 
       - name: Run fuzzing (time-limited, all targets)
         run: |
           for target in scanner_output scanned_files; do
             echo "=== Fuzzing $target ==="
             mkdir -p "fuzz/corpus/$target" "fuzz/seeds/$target"
-            cargo +nightly fuzz run "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- -max_total_time=60 -max_len=4096
+            cargo +nightly fuzz run --target "$FUZZ_TARGET" "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- -max_total_time=60 -max_len=4096
           done
 
       - name: Upload fuzz artifacts on failure
