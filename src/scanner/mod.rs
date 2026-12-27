@@ -170,6 +170,7 @@ static TEMP_FOLDERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec:
 impl TempFolder {
     pub fn new() -> std::io::Result<Self> {
         let path = std::env::temp_dir().join(format!("apeguard-{}", uuid::Uuid::new_v4()));
+        #[cfg_attr(not(unix), allow(unused_mut))] // only Unix sets a mode
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
