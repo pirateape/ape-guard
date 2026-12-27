@@ -150,6 +150,8 @@ jobs:
     env:
       # The prebuilt cargo-fuzz defaults to musl, which the address sanitizer can't use
       FUZZ_TARGET: x86_64-unknown-linux-gnu
+      # On Linux, the release profile's LTO drops symbols that the coverage needs
+      CARGO_PROFILE_RELEASE_LTO: "false"
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:

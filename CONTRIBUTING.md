@@ -11,7 +11,7 @@ Thanks for your interest in contributing.
 ## Pull requests
 
 1. Open an issue first for non-trivial changes.
-2. Ensure `cargo test` passes and `cargo fmt --check` is clean. After a change to a parser in `src/scanner/`, also run the fuzz targets: `cargo +nightly fuzz run scanner_output fuzz/corpus/scanner_output fuzz/seeds/scanner_output` and `cargo +nightly fuzz run scanned_files`.
+2. Ensure `cargo test` passes and `cargo fmt --check` is clean. After a change to a parser in `src/scanner/`, also run the fuzz targets: `cargo +nightly fuzz run scanner_output fuzz/corpus/scanner_output fuzz/seeds/scanner_output` and `cargo +nightly fuzz run scanned_files`. On Linux, set `CARGO_PROFILE_RELEASE_LTO=false` for these.
 3. Keep PRs focused — one change per PR.
 4. **Add tests for new functionality** — all major new features must include unit or integration tests.
 5. **DCO sign-off** — all commits must include a `Signed-off-by` line. Use `git commit -s` to add it automatically.
