@@ -97,7 +97,7 @@ chmod +x apeguard-x86_64-unknown-linux-gnu
 sudo mv apeguard-x86_64-unknown-linux-gnu /usr/local/bin/apeguard
 ```
 
-Releases after 2.1.0 also have `apeguard-aarch64-unknown-linux-gnu`, for Linux on ARM.
+Releases from 2.2.0 on also have `apeguard-aarch64-unknown-linux-gnu`, for Linux on ARM.
 
 ### Docker
 
