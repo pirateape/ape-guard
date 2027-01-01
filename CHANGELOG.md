@@ -7,6 +7,7 @@ All notable changes to ApeGuard are documented here.
 ### Added
 
 - The Markdown and HTML reports show attack chains, risk scores and what your policies did. The JSON report has the risk score of every finding
+- Releases have a binary for Linux on ARM (`aarch64-unknown-linux-gnu`)
 
 ### Changed
 

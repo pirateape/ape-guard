@@ -78,6 +78,14 @@ cargo install --git https://github.com/pirateape/ape-guard
 
 ApeGuard isn't published on crates.io.
 
+### With Homebrew (macOS and Linux)
+
+```bash
+brew install pirateape/tap/apeguard
+```
+
+This also builds ApeGuard from source. Homebrew installs Rust for it.
+
 ### From GitHub Releases
 
 Download the pre-built binary for your platform from the [releases page](https://github.com/pirateape/ape-guard/releases).
@@ -88,6 +96,8 @@ curl -LO https://github.com/pirateape/ape-guard/releases/latest/download/apeguar
 chmod +x apeguard-x86_64-unknown-linux-gnu
 sudo mv apeguard-x86_64-unknown-linux-gnu /usr/local/bin/apeguard
 ```
+
+Releases after 2.1.0 also have `apeguard-aarch64-unknown-linux-gnu`, for Linux on ARM.
 
 ### Docker
 
