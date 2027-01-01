@@ -4,6 +4,8 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+## [2.2.0] — 2027-01-01
+
 ### Added
 
 - The Markdown and HTML reports show attack chains, risk scores and what your policies did. The JSON report has the risk score of every finding
