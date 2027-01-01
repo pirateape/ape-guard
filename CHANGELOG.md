@@ -4,6 +4,10 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Layer 9 also checks the files that make an AI coding assistant or VS Code run code in the scanned folder: hooks, settings that hold a command, tasks that run when the folder is opened, actions that are approved in advance, and hidden characters in instructions. It covers Claude Code, Cursor, Gemini CLI, GitHub Copilot and VS Code. **Expect more findings in layer 9 if you use these**. ApeGuard reports what can run, not whether it is harmful
+
 ## [2.2.0] — 2027-01-01
 
 ### Added

@@ -341,7 +341,7 @@ fn handle_list_tools(id: &Value) -> Value {
                             "layers": {
                                 "type": "array",
                                 "items": { "type": "number" },
-                                "description": "Scanner layers (1=secrets, 2=SAST, 3=SCA fs, 4=container image, 5=DAST, 6=IaC Checkov, 7=SBOM Syft, 8=context drift, 9=MCP configs, 10=Terraform, 11=AWS S3 account, 12=TLS certificates)"
+                                "description": "Scanner layers (1=secrets, 2=SAST, 3=SCA fs, 4=container image, 5=DAST, 6=IaC Checkov, 7=SBOM Syft, 8=context drift, 9=MCP configs and AI assistant files, 10=Terraform, 11=AWS S3 account, 12=TLS certificates)"
                             },
                             "container": {
                                 "type": "array",
