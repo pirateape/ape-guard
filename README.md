@@ -239,7 +239,7 @@ Target
         ▼
   Cross-reference ── links findings at the same file and line
         ▼
-  Deduplication ──── (file, line, rule_id) composite key
+  Deduplication ──── same file, line, rule, commit and package
         ▼
   Reachability ───── reachability filter from entry points
         ▼

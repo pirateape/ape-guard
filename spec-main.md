@@ -36,7 +36,7 @@ from cache), `compare` (diff two snapshots), `init` (generate `.apeguard.yaml`),
 
 - Tracing writes to stderr so stdout stays clean for machine-readable output.
 - `report` labels a saved scan with the target stored in it, not with the folder it runs in.
-- `compare` matches findings by scanner, rule, file and line, because ids are new in every scan.
+- `compare` matches findings by scanner, rule, file, line and `CanonicalFinding::subject()` (commit or package), because ids are new in every scan.
 - Signal handler kills child scanner processes and removes their temporary folders (`TempFolder::remove_all`), which can hold secrets, before `exit(130)` on Ctrl+C / SIGTERM.
 - `--fail-on high`/`critical` and `--ci` gate `std::process::exit(1)` for CI pipelines.
 - Exit code 2 (`EXIT_INCOMPLETE`) when no scanner ran, or when a requested check didn't run while

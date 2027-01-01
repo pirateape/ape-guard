@@ -433,9 +433,10 @@ async fn run_compare(
     use std::collections::HashMap;
 
     // Every scan gives its findings new ids, so those can't tell what is the same
-    fn key(f: &find::CanonicalFinding) -> (String, &str, &std::path::Path, Option<u32>) {
+    fn key(f: &find::CanonicalFinding) -> impl Eq + std::hash::Hash + '_ {
         let place = &f.location;
-        (f.scanner.to_string(), &f.rule_id, &place.file, place.line)
+        let scanner = f.scanner.to_string();
+        (scanner, &f.rule_id, &place.file, place.line, f.subject())
     }
     let map_a: HashMap<_, _> = findings_a.iter().map(|f| (key(f), f)).collect();
     let map_b: HashMap<_, _> = findings_b.iter().map(|f| (key(f), f)).collect();

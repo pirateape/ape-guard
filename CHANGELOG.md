@@ -18,6 +18,7 @@ All notable changes to ApeGuard are documented here.
 
 ### Fixed
 
+- **Some real findings were dropped as duplicates.** A vulnerability in several packages of one lock file was reported for the first package only, and a second secret at the same line in another commit was missing. **Expect more findings, and a lower score, where this happened**
 - TruffleHog (layer 1) stopped after 2 minutes, which is too short for folders with many gigabytes, such as build files. The limit is now 30 minutes
 
 ## [2.1.0] — 2026-12-27
