@@ -212,7 +212,7 @@ Layer  5  DAST           Nuclei                  dynamic web / template scanning
 Layer  6  IaC            Checkov                 Terraform / K8s / CloudFormation misconfig
 Layer  7  SBOM           Syft                    software bill of materials inventory
 Layer  8  Config drift   ContextDrift (native)   agent-context vs repository drift
-Layer  9  MCP security   native                  MCP configs in the folder: poisoning, http:// servers
+Layer  9  AI assistants  native                  MCP configs, hooks, settings and instructions in the folder
 Layer 10  Terraform IaC  Checkov                 Terraform files only (layer 6 has all IaC)
 Layer 11  AWS S3         aws                     public buckets in your AWS account
 Layer 12  TLS certs      openssl                 expired certificate files in the folder
@@ -223,6 +223,22 @@ Layer 11 is the only one of layers 6–12 that doesn't look at the scanned folde
 Settings files for the scanners in the scanned code, such as `.gitleaks.toml`, `.semgrepignore` or `.trivyignore`, have no effect, so that the code can't hide its own problems. To use your own Gitleaks settings, set `GITLEAKS_CONFIG` to a file you trust. Comments that accept a single line, such as `gitleaks:allow` or `nosemgrep`, still work.
 
 For code you don't trust, add `--strict`: it also reports what these comments exclude in Gitleaks and Semgrep. It doesn't cover comments for the other scanners, such as `trufflehog:ignore`, `trivy:ignore` and `checkov:skip`.
+
+### AI assistant files
+
+Layer 9 looks for files that make an AI coding assistant or VS Code do something that you didn't ask for, which is worth knowing before you open someone else's code:
+
+| Rule              | Severity    | What it reports                                                                                                   |
+| ----------------- | ----------- | ----------------------------------------------------------------------------------------------------------------- |
+| `MCP03:2025`      | Critical    | Text in an MCP config that tries to steer the AI model                                                            |
+| `MCP-HTTP`        | High        | A remote MCP server without encryption                                                                            |
+| `AI-HIDDEN-TEXT`  | High        | Invisible or reordering characters in instructions, such as `AGENTS.md`, `CLAUDE.md`, Cursor rules and `SKILL.md` |
+| `AI-NO-APPROVAL`  | High/Medium | Settings that approve commands, tools or MCP servers in advance                                                   |
+| `AI-AUTORUN`      | Medium      | Hooks, settings that hold a command, and VS Code tasks that run when the folder is opened                         |
+| `AI-OTHER-SERVER` | Medium      | A Claude Code setting that sends requests to another server                                                       |
+| `AI-NOT-CHECKED`  | Low         | A settings file that can't be read, or is a link                                                                  |
+
+The hooks and settings are those of Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and VS Code. Many are useful and harmless: ApeGuard tells you that something can run, not whether it is harmful. It never runs or quotes what it finds.
 
 ### Hidden findings
 
@@ -460,6 +476,7 @@ src/
 │   ├── syft.rs        # Layer 7: SBOM inventory
 │   ├── context_drift/ # Layer 8: Context drift
 │   ├── mcp_security.rs # Layer 9: MCP security
+│   ├── ai_files.rs    # Layer 9: Other files of AI assistants
 │   ├── terraform.rs   # Layer 10: Terraform IaC
 │   ├── aws_s3.rs      # Layer 11: AWS S3 buckets
 │   └── tls.rs         # Layer 12: TLS certificates

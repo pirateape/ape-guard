@@ -83,8 +83,25 @@ pub fn files_below(
     root: &Path,
     wanted: &(dyn Fn(&Path) -> bool + Sync),
 ) -> std::io::Result<Vec<PathBuf>> {
+    entries_below(root, wanted, std::fs::FileType::is_file)
+}
+
+/// All links below a folder that `wanted` accepts, for a check that has to say
+/// what it didn't look at
+pub fn links_below(
+    root: &Path,
+    wanted: &(dyn Fn(&Path) -> bool + Sync),
+) -> std::io::Result<Vec<PathBuf>> {
+    entries_below(root, wanted, std::fs::FileType::is_symlink)
+}
+
+fn entries_below(
+    root: &Path,
+    wanted: &(dyn Fn(&Path) -> bool + Sync),
+    is_kind: fn(&std::fs::FileType) -> bool,
+) -> std::io::Result<Vec<PathBuf>> {
     if root.is_file() {
-        return Ok(if wanted(root) {
+        return Ok(if is_kind(&root.metadata()?.file_type()) && wanted(root) {
             vec![root.to_path_buf()]
         } else {
             vec![]
@@ -101,7 +118,7 @@ pub fn files_below(
                 if entry.file_name() != ".git" && entry.file_name() != "node_modules" {
                     folders.push(path);
                 }
-            } else if kind.is_file() && wanted(&path) {
+            } else if is_kind(&kind) && wanted(&path) {
                 files.push(path);
             }
         }
@@ -401,6 +418,7 @@ pub enum ScannerError {
     Io(#[from] std::io::Error),
 }
 
+mod ai_files;
 pub mod aws_s3;
 pub mod checkov;
 pub mod container;
