@@ -78,6 +78,14 @@ cargo install --git https://github.com/pirateape/ape-guard
 
 ApeGuard isn't published on crates.io.
 
+### With Homebrew (macOS and Linux)
+
+```bash
+brew install pirateape/tap/apeguard
+```
+
+This also builds ApeGuard from source. Homebrew installs Rust for it.
+
 ### From GitHub Releases
 
 Download the pre-built binary for your platform from the [releases page](https://github.com/pirateape/ape-guard/releases).
@@ -88,6 +96,8 @@ curl -LO https://github.com/pirateape/ape-guard/releases/latest/download/apeguar
 chmod +x apeguard-x86_64-unknown-linux-gnu
 sudo mv apeguard-x86_64-unknown-linux-gnu /usr/local/bin/apeguard
 ```
+
+Releases after 2.1.0 also have `apeguard-aarch64-unknown-linux-gnu`, for Linux on ARM.
 
 ### Docker
 
@@ -162,15 +172,15 @@ apeguard report
 | `--layers`        | Scanner layers to run, `1`–`12` (default: `1,2,3,4`). See [Layer Model](#layer-model)    |
 | `--web`           | Web target URL for DAST scanning. Needs `--layers 5`                                     |
 | `--container`     | Container image(s) to scan (repeatable)                                                  |
-| `--severity`      | Minimum finding severity: `all`, `info`, `low`, `medium`, `high`, `critical`             |
+| `--severity`      | Lowest severity to report: `all`, `info`, `low`, `medium`, `high`, `critical`            |
 | `--format`        | Output format(s): `md`, `json`, `sarif`, `html`. The markdown reports are always written |
 | `--reports`       | Report type(s): `tech`, `exec`, `roadmap`                                                |
-| `--fail-on`       | Exit code behavior: `never`, `high`, `critical`                                          |
+| `--fail-on`       | Exit code behavior: `never`, `high`, `critical`. Also counts what `--severity` leaves out |
 | `--ci`            | Same as `--fail-on high`, unless `--fail-on` is set                                      |
 | `--output-dir`    | Report output directory (default: `.apeguard/reports`)                                   |
 | `--strict`        | Also report secrets and code problems that a comment in the code excludes                |
 | `--resume`        | Continue the last scan of the same target with the same options, skipping what completed |
-| `--grade`         | Enable AI adversarial grading. Rejected findings are dropped (requires Ollama)           |
+| `--grade`         | Let a local AI model drop false positives, but never secrets (requires Ollama)           |
 | `--policy`        | Apply Rego policies. The built-in hardening pack is used if the policy folder has none   |
 | `--policy-dir`    | Folder with `.rego` files (default: `~/.apeguard/policies`)                              |
 | `--context-drift` | Also check `AGENTS.md`, `CLAUDE.md` and Cursor rules against the code (adds layer 8)     |
@@ -239,7 +249,7 @@ Target
         ▼
   Cross-reference ── links findings at the same file and line
         ▼
-  Deduplication ──── (file, line, rule_id) composite key
+  Deduplication ──── same file, line, rule, commit and package
         ▼
   Reachability ───── reachability filter from entry points
         ▼
@@ -315,7 +325,7 @@ ApeGuard generates three report types from every scan, stored in `.apeguard/repo
 
 ### Technical Report (`technical-report.md`)
 
-For **engineers**. Lists every finding with file location, severity, CWE/CVSS references, ZT pillars, MITRE ATT&CK tactics, attack chain cross-references, and remediation steps.
+For **engineers**. Lists every finding with file location, severity, CWE/CVSS references, ZT pillars, MITRE ATT&CK tactics, risk score, and remediation steps. Also has the attack chains and what your policies did.
 
 ### Executive Report (`executive-report.md`)
 
@@ -329,7 +339,7 @@ For **engineering managers**. Prioritized remediation plan organized by time hor
 
 - **JSON** (`apeguard-report.json`) — Machine-readable output for CI/CD pipelines and tool integration
 - **SARIF 2.1** (`apeguard-report.sarif`) — Standardized format for GitHub Security tab and SARIF-compatible tooling
-- **HTML** (`apeguard-report.html`) — Self-contained dark-themed report with severity badges, ZT scorecard cards, and architecture diagram
+- **HTML** (`apeguard-report.html`) — Self-contained dark-themed report with charts, the ZT scorecard, findings, attack chains, and architecture diagram
 
 ---
 

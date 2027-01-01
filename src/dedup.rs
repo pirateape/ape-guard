@@ -1,31 +1,48 @@
 // ApeGuard Deduplication Module
 // Removes duplicate findings across scanners.
-// A finding is a duplicate if it has the same file, line, AND rule_id.
-// (same file+line alone is insufficient — two different CVEs can appear at the same location)
+// A finding is a duplicate if it has the same file, line, rule_id, commit, package
+// and installed version. Less is not enough: a lock file has many packages with the
+// same CVE, and two commits can each have added another secret at the same line.
 use crate::find::CanonicalFinding;
 use std::collections::HashSet;
+use std::path::PathBuf;
 
-/// Deduplicate findings across all scanners.
-/// Priority: prefer findings from higher-confidence scanners.
+/// Remove findings that were reported more than once. The first one is kept.
 pub fn deduplicate(findings: Vec<CanonicalFinding>) -> Vec<CanonicalFinding> {
-    let mut seen: HashSet<(String, Option<u32>, String)> = HashSet::new();
-    let mut deduped = Vec::new();
+    let mut seen = HashSet::new();
+    findings
+        .into_iter()
+        .filter(|finding| seen.insert(identity(finding)))
+        .collect()
+}
 
-    for finding in findings {
-        let key = (
-            finding.location.file.to_string_lossy().to_string(),
-            finding.location.line,
-            finding.rule_id.clone(),
-        );
-        if seen.insert(key) {
-            deduped.push(finding);
-        }
-        // With a line number: skip only exact duplicates (same file + line + rule).
-        // Without a line number (e.g. Trivy vulnerability findings): the same
-        // file + same rule IS confirmably the same finding, so dedup applies too.
+/// Everything that has to be equal for two findings to be the same one
+#[derive(PartialEq, Eq, Hash)]
+struct Identity {
+    file: PathBuf,
+    line: Option<u32>,
+    rule_id: String,
+    commit: Option<String>,
+    package: Vec<String>,
+    /// "name version", as one lock file can hold several versions of a package
+    version: Option<String>,
+}
+
+fn identity(finding: &CanonicalFinding) -> Identity {
+    let (commit, package) = finding.subject();
+    let version = match package {
+        [] => None,
+        // Trivy's snippet is "name version → fixed version"
+        _ => finding.location.snippet.as_deref(),
+    };
+    Identity {
+        file: finding.location.file.clone(),
+        line: finding.location.line,
+        rule_id: finding.rule_id.clone(),
+        commit: commit.map(String::from),
+        package: package.to_vec(),
+        version: version.map(String::from),
     }
-
-    deduped
 }
 
 /// Cross-reference findings across scanners.
@@ -111,6 +128,55 @@ mod tests {
             risk_score: None,
             reachable: None,
         }
+    }
+
+    fn vulnerability(scanner: ScannerType, tags: &[&str], version: &str) -> CanonicalFinding {
+        let mut finding = make_finding(version, "package-lock.json", None, scanner);
+        finding.rule_id = "CVE-2021-23337".into();
+        finding.tags = tags.iter().map(|t| t.to_string()).collect();
+        finding.location.snippet = Some(format!("{version} → 4.17.21"));
+        finding
+    }
+
+    #[test]
+    fn one_cve_in_several_packages_is_several_findings() {
+        let vuln = |name: &str, version: &str| {
+            vulnerability(ScannerType::TrivyVuln, &["dependency", name], version)
+        };
+        let findings = vec![
+            vuln("lodash", "lodash 4.17.15"),
+            vuln("lodash-es", "lodash-es 4.17.15"),
+            vuln("lodash", "lodash 4.17.4"), // another version in the same lock file
+            vuln("lodash", "lodash 4.17.15"), // reported twice
+        ];
+        let ids: Vec<_> = deduplicate(findings).into_iter().map(|f| f.id).collect();
+        assert_eq!(
+            ids,
+            ["lodash 4.17.15", "lodash-es 4.17.15", "lodash 4.17.4"]
+        );
+    }
+
+    #[test]
+    fn one_cve_in_several_images_is_several_findings() {
+        let vuln = |image: &str| {
+            let tags = ["container", image, "zlib1g"];
+            vulnerability(ScannerType::TrivyContainer, &tags, "zlib1g 1.2")
+        };
+        let findings = vec![vuln("app:1"), vuln("app:2"), vuln("app:1")];
+        assert_eq!(deduplicate(findings).len(), 2);
+    }
+
+    #[test]
+    fn secrets_from_different_commits_are_different_findings() {
+        let secret = |commit: Option<&str>| {
+            let mut finding = make_finding("a", "config.py", Some(3), ScannerType::Gitleaks);
+            finding.location.commit = commit.map(String::from);
+            finding
+        };
+        let findings = vec![secret(Some("c1")), secret(Some("c2")), secret(Some("c1"))];
+        assert_eq!(deduplicate(findings).len(), 2);
+        // Without git history, Gitleaks gives an empty commit
+        assert_eq!(deduplicate(vec![secret(None), secret(Some(""))]).len(), 1);
     }
 
     #[test]

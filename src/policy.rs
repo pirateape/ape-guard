@@ -574,39 +574,22 @@ pub fn format_policy_summary(result: &PolicyResult) -> String {
     parts.join(", ")
 }
 
-/// Format detailed policy actions table for reports.
-pub fn format_policy_actions_table(actions: &[PolicyActionEntry]) -> String {
-    if actions.is_empty() {
-        return "No policy actions applied.".to_string();
+/// What a policy action changed and why, for reports.
+pub fn action_details(action: &PolicyActionEntry) -> String {
+    let reason = action.reason.as_deref().unwrap_or("");
+    let change = match action.action {
+        PolicyAction::Block => String::new(),
+        PolicyAction::Escalate | PolicyAction::Downgrade => {
+            format!("to {}", action.severity.as_deref().unwrap_or("unknown"))
+        }
+        PolicyAction::Flag => action.message.clone().unwrap_or_default(),
+        PolicyAction::Tag => action.tags.join(", "),
+    };
+    match (change.is_empty(), reason.is_empty()) {
+        (true, _) => reason.to_string(),
+        (_, true) => change,
+        _ => format!("{change}: {reason}"),
     }
-
-    let mut table =
-        String::from("| Finding ID | Action | Details |\n|------------|--------|---------|\n");
-    for action in actions {
-        let details = match action.action {
-            PolicyAction::Block => action.reason.clone().unwrap_or_default(),
-            PolicyAction::Escalate | PolicyAction::Downgrade => {
-                let sev = action.severity.as_deref().unwrap_or("unknown");
-                let reason = action.reason.as_deref().unwrap_or("");
-                format!("→ {} ({})", sev, reason)
-            }
-            PolicyAction::Flag => {
-                let msg = action.message.as_deref().unwrap_or("");
-                let reason = action.reason.as_deref().unwrap_or("");
-                format!("'{}' ({})", msg, reason)
-            }
-            PolicyAction::Tag => {
-                let tags = action.tags.join(", ");
-                let reason = action.reason.as_deref().unwrap_or("");
-                format!("+[{}] ({})", tags, reason)
-            }
-        };
-        table.push_str(&format!(
-            "| {} | {:?} | {} |\n",
-            action.finding_id, action.action, details
-        ));
-    }
-    table
 }
 
 #[cfg(test)]
@@ -915,24 +898,18 @@ mod tests {
     }
 
     #[test]
-    fn test_format_policy_actions_table_empty() {
-        let table = format_policy_actions_table(&[]);
-        assert_eq!(table, "No policy actions applied.");
-    }
-
-    #[test]
-    fn test_format_policy_actions_table_with_actions() {
-        let actions = vec![PolicyActionEntry {
-            finding_id: "F-001".to_string(),
-            action: PolicyAction::Block,
-            severity: None,
-            tags: vec![],
-            message: None,
-            reason: Some("Secret in config".to_string()),
-        }];
-        let table = format_policy_actions_table(&actions);
-        assert!(table.contains("F-001"));
-        assert!(table.contains("Block"));
+    fn action_details_say_what_changed_and_why() {
+        let details = |json| {
+            let action: PolicyActionEntry = serde_json::from_value(json).unwrap();
+            action_details(&action)
+        };
+        let block = serde_json::json!({"action": "block", "reason": "Accepted risk"});
+        assert_eq!(details(block), "Accepted risk");
+        let escalate =
+            serde_json::json!({"action": "escalate", "severity": "High", "reason": "Public"});
+        assert_eq!(details(escalate), "to High: Public");
+        let tag = serde_json::json!({"action": "tag", "tags": ["a", "b"]});
+        assert_eq!(details(tag), "a, b");
     }
 
     #[test]

@@ -53,6 +53,18 @@ impl CanonicalFinding {
         })
     }
 
+    /// What tells this finding apart from another of the same rule, file and line:
+    /// the commit for a secret in the git history, and the package for a
+    /// vulnerability (the location is then only the lock file or the image).
+    pub fn subject(&self) -> (Option<&str>, &[String]) {
+        let commit = self.location.commit.as_deref().filter(|c| !c.is_empty());
+        let package = match self.scanner {
+            ScannerType::TrivyVuln | ScannerType::TrivyContainer => self.tags.as_slice(),
+            _ => &[],
+        };
+        (commit, package)
+    }
+
     /// Remove text that can hold the secret itself. A finding about a secret
     /// keeps its kind, file and line, which is enough to act on it.
     ///

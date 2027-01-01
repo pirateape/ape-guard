@@ -4,9 +4,29 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- The Markdown and HTML reports show attack chains, risk scores and what your policies did. The JSON report has the risk score of every finding
+- Releases have a binary for Linux on ARM (`aarch64-unknown-linux-gnu`)
+
+### Changed
+
+- The AI features (`--grade` and `llm`) use the CA certificates of the system. ApeGuard had its own copy before. Without any, they are skipped
+- Findings are sorted by severity, then by risk score. The executive report's "Top Findings" were the first ten in any order
+- Findings of one scanner no longer count as a "multi-scanner" attack chain
+- The HTML report's two charts were empty, because the page blocks the script that drew them. They no longer need a script, and the severity chart is also there without a score
+- The HTML report's STRIDE table was shown as raw text
+
 ### Fixed
 
+- **Some real findings were dropped as duplicates.** A vulnerability in several packages of one lock file was reported for the first package only, and a second secret at the same line in another commit was missing. **Expect more findings, and a lower score, where this happened**
 - TruffleHog (layer 1) stopped after 2 minutes, which is too short for folders with many gigabytes, such as build files. The limit is now 30 minutes
+- `--severity` no longer weakens `--fail-on`. With `--severity critical --fail-on high`, High findings let the scan pass. **A CI job with this combination can now fail**
+- `--grade` no longer drops secrets. The model never saw the secret itself, so its verdict was a guess. Other findings that it rejects are now counted in `findings_hidden`
+
+### Security
+
+- The MCP `scan` tool refuses a website when any of its DNS addresses is private. It only looked at the first one. Websites with a name that starts with "fc" or "fd" are no longer refused
 
 ## [2.1.0] — 2026-12-27
 

@@ -133,7 +133,7 @@ pub fn apply_fp_filters(
         }
 
         // Stage 4: AI-grade rejection — drop findings the grader rejected
-        if matches!(&f.grade, Some(GradeVerdict::Rejected { .. })) {
+        if is_rejected_by_grader(f) {
             stats.grade_rejected += 1;
             return false;
         }
@@ -169,10 +169,16 @@ pub fn apply_grade_rejection(findings: Vec<CanonicalFinding>) -> (Vec<CanonicalF
     let before = findings.len();
     let surviving: Vec<CanonicalFinding> = findings
         .into_iter()
-        .filter(|f| !matches!(&f.grade, Some(GradeVerdict::Rejected { .. })))
+        .filter(|f| !is_rejected_by_grader(f))
         .collect();
     let rejected = before - surviving.len();
     (surviving, rejected)
+}
+
+/// Whether the grader's verdict may drop a finding. Never for a secret: the grader
+/// doesn't get to see it, so it can't know that it isn't real.
+fn is_rejected_by_grader(f: &CanonicalFinding) -> bool {
+    !f.is_secret() && matches!(&f.grade, Some(GradeVerdict::Rejected { .. }))
 }
 
 /// Info or Low severity (used by stages 2 and 3).
@@ -536,6 +542,20 @@ mod tests {
         assert_eq!(keep.len(), 2);
         assert_eq!(keep[0].id, "1");
         assert_eq!(keep[1].id, "3");
+    }
+
+    #[test]
+    fn the_grader_cannot_hide_a_secret() {
+        let rejected = GradeVerdict::Rejected {
+            reasoning: "looks like a test".into(),
+            reason_category: crate::find::RejectReason::TestCode,
+        };
+        let mut secret = make_finding("a", Severity::Critical, "a.py", vec![], Some(rejected));
+        secret.scanner = ScannerType::Gitleaks;
+        let (kept, rejected) = apply_grade_rejection(vec![secret.clone()]);
+        assert_eq!((kept.len(), rejected), (1, 0));
+        let (kept, _) = apply_fp_filters(vec![secret], &FilterConfig::default(), Path::new("."));
+        assert_eq!(kept.len(), 1);
     }
 
     #[test]

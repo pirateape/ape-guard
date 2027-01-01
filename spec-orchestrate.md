@@ -52,7 +52,9 @@ scoring → STRIDE → report generation. It also holds `ScanArgs` (pipeline arg
 - A target that doesn't exist is an error, because some scanners report nothing for it.
 - ZT scorecard is computed **before** the severity filter (reflects full findings).
 - Grade-rejected findings are dropped AFTER grading (post-grade pass) — before the
-  ZT scorecard, severity filter, and fail-on check.
+  ZT scorecard, severity filter, and fail-on check — and counted in `findings_hidden`.
+- The fail-on check also counts findings that the severity filter removed: `--severity` only decides what
+  the reports show. Policies are applied to them first, as to the others.
 - Attack chains and risk scores are computed after policy evaluation and severity filter.
 - `fail_threshold_reached` drives `std::process::exit(1)` in `main.rs` for CI.
 

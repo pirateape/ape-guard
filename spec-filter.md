@@ -28,7 +28,10 @@ min_confidence), (6) severity floor (drop below min_severity). Returns filtered 
 The pipeline runs the FP filter BEFORE `grade::grade_findings`, so this run's grade
 verdicts are not visible to stage 4. After grading, `filter::apply_grade_rejection`
 drops findings the grader just rejected (`GradeVerdict::Rejected`) so proven false
-positives never reach reports, the ZT scorecard, or CI fail-on checks.
+positives never reach reports, the ZT scorecard, or CI fail-on checks. They are added to
+`findings_hidden`.
+
+A rejected secret (`CanonicalFinding::is_secret`) is always kept, here and in stage 4.
 
 ## Boundary
 

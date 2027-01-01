@@ -108,6 +108,12 @@ pub(crate) struct ScanArgs<'a> {
     pub report_types: Vec<cli::ReportType>,
 }
 
+/// SHA-256 of the scanned target, in hexadecimal
+pub(crate) fn target_hash(target: &str) -> String {
+    let digest = sha2::Sha256::digest(target.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Filter findings by minimum severity threshold
 pub(crate) fn filter_by_severity(
     findings: Vec<find::CanonicalFinding>,
@@ -273,7 +279,7 @@ fn generate_summary_report(
         scan_id: scan_id.to_string(),
         timestamp: started_at.to_string(),
         target: target.to_string(),
-        target_hash: format!("{:x}", sha2::Sha256::digest(target.as_bytes())),
+        target_hash: target_hash(target),
         duration_seconds: duration_secs,
         total_findings: findings.len() as u32,
         findings_by_severity: by_severity.clone(),
@@ -701,7 +707,7 @@ pub(crate) async fn run_scan(
     // False-positive suppression filters
     let (mut final_findings, filter_stats) =
         filter::apply_fp_filters(final_findings, &cfg.filters, &target_path);
-    let findings_hidden = filter_stats.total_removed() as u32;
+    let mut findings_hidden = filter_stats.total_removed() as u32;
     if filter_stats.total_removed() > 0 {
         tracing::info!(
             "FP filter removed {} findings (path:{}, test:{}, cross:{}, grade:{}, conf:{}, sev:{})",
@@ -752,14 +758,21 @@ pub(crate) async fn run_scan(
                 rejected
             );
         }
+        findings_hidden += rejected as u32;
         final_findings = post_grade_findings;
     }
 
     // Zero Trust scorecard (computed before severity filter so it reflects full findings)
     let zt_scorecard = normalize::compute_zt_scorecard(&final_findings);
 
-    // Apply severity filter
+    // Apply severity filter. It only decides what the reports show, so --fail-on
+    // needs the findings from before it.
+    let all_findings = match fail_on {
+        cli::FailOnThreshold::Never => Vec::new(),
+        _ => final_findings.clone(),
+    };
     final_findings = filter_by_severity(final_findings, severity_filter);
+    let some_not_shown = all_findings.len() > final_findings.len();
 
     // Policy-as-Code evaluation
     let policy_config = policy::PolicyConfig {
@@ -772,7 +785,16 @@ pub(crate) async fn run_scan(
         policy::evaluate_policies(final_findings, &policy_config);
 
     // Check fail-on threshold
-    let fail_threshold_reached = check_fail_on(&final_findings, fail_on);
+    let mut fail_threshold_reached = check_fail_on(&final_findings, fail_on);
+    if !fail_threshold_reached && some_not_shown {
+        let (all_findings, _) = policy::evaluate_policies(all_findings, &policy_config);
+        fail_threshold_reached = check_fail_on(&all_findings, fail_on);
+        if fail_threshold_reached {
+            eprintln!(
+                "Findings at or above --fail-on are not in the report, because --severity leaves them out"
+            );
+        }
+    }
 
     // Attack chains
     let attack_chains = chain::build_attack_chains(&final_findings);
@@ -886,7 +908,7 @@ pub(crate) async fn run_scan(
     if findings_hidden > 0 {
         quiet_println!(
             args.quiet,
-            "  Hidden:  {} (in test or vendor code, or by your filters)",
+            "  Hidden:  {} (in test or vendor code, by your filters, or rejected by --grade)",
             findings_hidden
         );
     }
@@ -973,6 +995,12 @@ mod tests {
             });
             writeln!(file, "{}", entry).expect("test: write finding line");
         }
+    }
+
+    #[test]
+    fn target_hash_is_sha256_in_hexadecimal() {
+        let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; // pragma: allowlist secret
+        assert_eq!(target_hash("abc"), expected);
     }
 
     #[test]

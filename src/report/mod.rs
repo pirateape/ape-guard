@@ -4,7 +4,9 @@
 //   - Executive: risk posture summary for leadership
 //   - Roadmap: prioritized remediation plan for engineering managers
 // Also supports JSON and SARIF output formats.
-use crate::find::{CanonicalFinding, ScanSummary, ZeroTrustScorecard};
+mod details;
+
+use crate::find::{CanonicalFinding, ScanSummary, Severity, ZeroTrustScorecard};
 use serde_json::json;
 use std::path::Path;
 use tera::{Context, Tera};
@@ -121,8 +123,8 @@ pub fn generate_report(
     context.insert("arch_diagram", &arch_diagram.unwrap_or(""));
 
     // Enrich findings with MITRE mapping
-    let enriched_findings: Vec<_> = findings
-        .iter()
+    let enriched_findings: Vec<_> = details::most_urgent_first(findings)
+        .into_iter()
         .map(|f| {
             let mitre = crate::normalize::mitre_mapping(f);
             EnrichedFinding {
@@ -136,6 +138,7 @@ pub fn generate_report(
                 line: f.location.line,
                 cwe: f.cwe.as_deref(),
                 cvss: f.cvss,
+                risk: details::risk_percent(f),
                 remediation: f.remediation.as_deref().map(markdown_escape),
                 zt_pillars: &f.zt_pillars,
                 mitre_tactics: mitre,
@@ -145,6 +148,14 @@ pub fn generate_report(
         .collect();
 
     context.insert("findings", &enriched_findings);
+    let top_findings = &enriched_findings[..enriched_findings.len().min(10)];
+    context.insert("top_findings", top_findings);
+    let with_severity = |severity| -> Vec<_> {
+        let all = enriched_findings.iter();
+        all.filter(|f| *f.severity == severity).collect()
+    };
+    context.insert("critical_findings", &with_severity(Severity::Critical));
+    context.insert("high_findings", &with_severity(Severity::High));
 
     // Filter context-drift findings (CTX- prefix) for the drift summary section
     let drift_findings: Vec<_> = enriched_findings
@@ -159,7 +170,10 @@ pub fn generate_report(
     if let Some(sr) = stride_result {
         let stride_table = crate::stride::format_stride_table(sr);
         context.insert("stride_table", &stride_table);
-        context.insert("stride_coverage_score", &(sr.coverage_score * 100.0));
+        context.insert(
+            "stride_coverage_score",
+            &((sr.coverage_score * 100.0).round() as u32),
+        );
         context.insert("stride_covered", &sr.covered_categories);
         context.insert("stride_total_categories", &6usize);
         context.insert("stride_gap_count", &sr.gaps.len());
@@ -188,28 +202,11 @@ pub fn generate_report(
         context.insert("stride_table", &stride_table);
     }
 
-    // Policy-as-Code results (Phase 2.3)
-    if let Some(pr) = policy_result {
-        let policy_summary = crate::policy::format_policy_summary(pr);
-        context.insert("policy_summary", &policy_summary);
-        let policy_actions_table = crate::policy::format_policy_actions_table(&pr.actions_applied);
-        context.insert("policy_actions_table", &policy_actions_table);
-        context.insert("policy_policies_loaded", &pr.policies_loaded);
-        context.insert("policy_blocked_count", &pr.blocked_count);
-        context.insert("policy_escalated_count", &pr.escalated_count);
-        context.insert("policy_downgraded_count", &pr.downgraded_count);
-        context.insert("policy_flagged_count", &pr.flagged_count);
-        context.insert("policy_tagged_count", &pr.tagged_count);
-        let has_policy = pr.enabled && pr.policies_loaded > 0;
-        context.insert("has_policy", &has_policy);
-        let policy_enabled = pr.enabled;
-        context.insert("policy_enabled", &policy_enabled);
-    } else {
-        let has_policy = false;
-        context.insert("has_policy", &has_policy);
-        let policy_summary = "";
-        context.insert("policy_summary", &policy_summary);
-    }
+    let attack_chains = details::attack_chains(summary, markdown_line);
+    context.insert("top_chains", &attack_chains[..attack_chains.len().min(5)]);
+    context.insert("attack_chains", &attack_chains);
+    let policy = details::policy_results(policy_result, findings, markdown_line);
+    context.insert("policy", &policy);
 
     let rendered = tera.render(template_name, &context)?;
 
@@ -238,6 +235,7 @@ struct EnrichedFinding<'a> {
     line: Option<u32>,
     cwe: Option<&'a str>,
     cvss: Option<f32>,
+    risk: Option<u32>,
     remediation: Option<String>,
     zt_pillars: &'a [String],
     mitre_tactics: Vec<String>,
@@ -266,6 +264,12 @@ fn markdown_escape(s: &str) -> String {
             _ => c.to_string(),
         })
         .collect()
+}
+
+/// `markdown_escape` for text that has to stay on one line, such as a table cell
+fn markdown_line(s: &str) -> String {
+    let words: Vec<&str> = s.split_whitespace().collect();
+    markdown_escape(&words.join(" ")).replace('|', "\\|")
 }
 
 // Helper to format cross references for display
@@ -342,6 +346,9 @@ target: {{ target }}
 - **Scanner:** {{ finding.scanner }}
 - **Rule:** `{{ finding.rule_id }}`
 - **File:** `{{ finding.file }}`{% if finding.line %}:{{ finding.line }}{% endif %}
+{%- if finding.risk %}
+- **Risk score:** {{ finding.risk }}/100
+{%- endif %}
 {% if finding.cvss %}**CVSS:** {{ finding.cvss }}{% endif %}
 {% if finding.cwe %}**CWE:** {{ finding.cwe }}{% endif %}
 - **Description:** {{ finding.description }}
@@ -350,6 +357,39 @@ target: {{ target }}
 {% if finding.mitre_tactics %}**MITRE:** {{ finding.mitre_tactics | join(sep=", ") }}{% endif %}
 
 {% endfor %}
+{% if attack_chains %}
+## Attack Chains
+
+Findings that are more dangerous together. The risk goes from 0 to 10.
+{% for chain in attack_chains %}
+### {{ chain.id }}: risk {{ chain.risk }}
+
+{{ chain.description }}
+{% for step in chain.steps %}
+{{ loop.index }}. {{ step }}
+{%- endfor %}
+
+**Recommendation:** {{ chain.recommendation }}
+{% endfor %}
+{% endif %}
+{% if policy %}
+## Policy Results
+
+{{ policy.summary }}.
+{%- for error in policy.errors %}
+
+**A policy failed:** {{ error }}
+{%- endfor %}
+{%- if policy.actions %}
+
+| Finding | Action | Details |
+|---------|--------|---------|
+{%- for a in policy.actions %}
+| {{ a.finding }} | {{ a.action }} | {{ a.details }} |
+{%- endfor %}
+{%- endif %}
+
+{% endif %}
 
 {% if drift_count > 0 %}
 ## Context Drift Summary
@@ -433,9 +473,23 @@ Your **Zero Trust maturity score** is **{{ zt_scorecard.overall_score }} / {{ zt
 
 ## Top Findings
 
-{% for finding in findings | slice(end=10) %}
-- **{{ finding.severity }}** — {{ finding.title }} ({{ finding.file }}{% if finding.line %}:{{ finding.line }}{% endif %})
+{% for finding in top_findings %}
+- **{{ finding.severity }}** — {{ finding.title }} ({{ finding.file }}{% if finding.line %}:{{ finding.line }}{% endif %}{% if finding.risk %}, risk {{ finding.risk }}/100{% endif %})
 {% endfor %}
+
+{% if attack_chains %}
+## Top Attack Chains
+
+Findings that are more dangerous together. {{ attack_chains | length }} in total, with a risk from 0 to 10.
+{% for chain in top_chains %}
+- **Risk {{ chain.risk }}** — {{ chain.description }}
+{%- endfor %}
+{% endif %}
+{% if policy %}
+## Policy Results
+
+{{ policy.summary }}.{% if policy.errors %} **{{ policy.errors | length }} failed**, see the technical report.{% endif %}
+{% endif %}
 
 {% if has_stride %}
 ## STRIDE Coverage
@@ -461,7 +515,7 @@ target: {{ target }}
 
 ## Immediate (Critical — 24-48h)
 
-{% for finding in findings | filter(attribute="severity", value="Critical") %}
+{% for finding in critical_findings %}
 - [ ] **{{ finding.title }}** — {{ finding.file }}{% if finding.line %}:{{ finding.line }}{% endif %}
   - **Scanner:** {{ finding.scanner }}
   - {% if finding.remediation %}{{ finding.remediation }}{% endif %}
@@ -471,7 +525,7 @@ target: {{ target }}
 
 ## Short-term (High — This Sprint)
 
-{% for finding in findings | filter(attribute="severity", value="High") %}
+{% for finding in high_findings %}
 - [ ] **{{ finding.title }}** — {{ finding.file }}{% if finding.line %}:{{ finding.line }}{% endif %}
   - {% if finding.remediation %}{{ finding.remediation }}{% endif %}
 {% else %}
@@ -523,10 +577,12 @@ pub fn generate_json_report(
         cvss: Option<f32>,
         remediation: Option<&'a str>,
         zt_pillars: &'a [String],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        risk_score: Option<&'a crate::find::UnifiedRiskScore>,
     }
 
-    let json_findings: Vec<JsonFinding> = findings
-        .iter()
+    let json_findings: Vec<JsonFinding> = details::most_urgent_first(findings)
+        .into_iter()
         .map(|f| JsonFinding {
             id: &f.id,
             scanner: &f.scanner,
@@ -540,6 +596,7 @@ pub fn generate_json_report(
             cvss: f.cvss,
             remediation: f.remediation.as_deref(),
             zt_pillars: &f.zt_pillars,
+            risk_score: f.risk_score.as_ref(),
         })
         .collect();
 
@@ -799,8 +856,8 @@ pub fn generate_html_report(
     tera.add_raw_template("report.html", HTML_TEMPLATE)?;
 
     // Enrich findings for template
-    let enriched_findings: Vec<_> = findings
-        .iter()
+    let enriched_findings: Vec<_> = details::most_urgent_first(findings)
+        .into_iter()
         .map(|f| {
             let mitre = crate::normalize::mitre_mapping(f);
             EnrichedFinding {
@@ -814,6 +871,7 @@ pub fn generate_html_report(
                 line: f.location.line,
                 cwe: f.cwe.as_deref(),
                 cvss: f.cvss,
+                risk: details::risk_percent(f),
                 remediation: f.remediation.clone(),
                 zt_pillars: &f.zt_pillars,
                 mitre_tactics: mitre,
@@ -841,9 +899,10 @@ pub fn generate_html_report(
     if let Some(sr) = stride_result {
         let has_stride = true;
         context.insert("has_stride", &has_stride);
-        let stride_table = crate::stride::format_stride_table(sr);
-        context.insert("stride_table", &stride_table);
-        context.insert("stride_coverage_score", &(sr.coverage_score * 100.0));
+        context.insert(
+            "stride_coverage_score",
+            &((sr.coverage_score * 100.0).round() as u32),
+        );
         context.insert("stride_covered", &sr.covered_categories);
         context.insert("stride_total_categories", &6usize);
         context.insert("stride_gap_count", &sr.gaps.len());
@@ -867,28 +926,16 @@ pub fn generate_html_report(
         context.insert("has_stride", &has_stride);
     }
 
-    // Policy-as-Code results for HTML report (Phase 2.3)
-    if let Some(pr) = policy_result {
-        let policy_summary = crate::policy::format_policy_summary(pr);
-        context.insert("policy_summary", &policy_summary);
-        let policy_actions_table = crate::policy::format_policy_actions_table(&pr.actions_applied);
-        context.insert("policy_actions_table", &policy_actions_table);
-        context.insert("policy_policies_loaded", &pr.policies_loaded);
-        context.insert("policy_blocked_count", &pr.blocked_count);
-        context.insert("policy_escalated_count", &pr.escalated_count);
-        context.insert("policy_downgraded_count", &pr.downgraded_count);
-        context.insert("policy_flagged_count", &pr.flagged_count);
-        context.insert("policy_tagged_count", &pr.tagged_count);
-        let has_policy = pr.enabled && pr.policies_loaded > 0;
-        context.insert("has_policy", &has_policy);
-        let policy_enabled = pr.enabled;
-        context.insert("policy_enabled", &policy_enabled);
-    } else {
-        let has_policy = false;
-        context.insert("has_policy", &has_policy);
-        let policy_summary = "";
-        context.insert("policy_summary", &policy_summary);
-    }
+    // The template escapes HTML itself
+    let as_is: fn(&str) -> String = str::to_string;
+    context.insert("attack_chains", &details::attack_chains(summary, as_is));
+    let policy = details::policy_results(policy_result, findings, as_is);
+    context.insert("policy", &policy);
+    context.insert("radar", &details::radar_chart(zt_scorecard));
+    context.insert(
+        "severity_bars",
+        &details::severity_chart(&summary.findings_by_severity),
+    );
 
     let rendered = tera.render("report.html", &context)?;
 
@@ -961,6 +1008,13 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   .fill-Baseline { background: var(--critical); }
   .fill-Advanced { background: var(--high); }
   .fill-Adaptive { background: var(--success); }
+  .bar-Critical { fill: var(--critical); }
+  .bar-High { fill: var(--high); }
+  .bar-Medium { fill: var(--medium); }
+  .bar-Low { fill: var(--low); }
+  .bar-Info { fill: var(--info); }
+  .chain { background: var(--surface); border: 1px solid var(--border); border-radius: var(--card-radius); padding: 16px 20px; margin-bottom: 16px; }
+  .chain ol { margin: 8px 0 8px 20px; }
   .arch-diagram { background: var(--surface); border: 1px solid var(--border); border-radius: var(--card-radius); padding: 20px; margin-bottom: 24px; overflow-x: auto; }
   .arch-diagram pre { font-family: "SFMono-Regular",Consolas,monospace; font-size: 0.85rem; color: var(--text-muted); white-space: pre-wrap; }
   .pillar-tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 0.7rem; background: rgba(88,166,255,0.1); color: var(--accent); margin: 1px; }
@@ -989,18 +1043,35 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
     <div class="card low"><div class="value">{{ findings_by_severity.low }}</div><div class="label">Low</div></div>
   </div>
 
-  {% if zt_scorecard %}
   <div class="chart-row">
+    {% if zt_scorecard %}
     <div class="chart-box">
       <h3>Zero Trust Pillar Radar</h3>
-      <svg id="radarChart" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg"></svg>
+      <svg id="radarChart" viewBox="-60 0 520 400" role="img" aria-label="Score of each Zero Trust pillar" xmlns="http://www.w3.org/2000/svg">
+        {% for ring in radar.rings %}<polygon points="{{ ring }}" fill="none" stroke="#30363d" />{% endfor %}
+        {% for p in radar.pillars %}<line x1="200" y1="200" x2="{{ p.axis[0] }}" y2="{{ p.axis[1] }}" stroke="#30363d" />{% endfor %}
+        <polygon points="{{ radar.scores }}" fill="rgba(88,166,255,0.2)" stroke="#58a6ff" stroke-width="2" />
+        {% for p in radar.pillars %}
+        <circle cx="{{ p.dot[0] }}" cy="{{ p.dot[1] }}" r="4" fill="#58a6ff" />
+        <text x="{{ p.label[0] }}" y="{{ p.label[1] }}" fill="#8b949e" font-size="12" text-anchor="{{ p.anchor }}" dominant-baseline="middle">{{ p.name }}</text>
+        {% endfor %}
+      </svg>
     </div>
+    {% endif %}
     <div class="chart-box">
       <h3>Severity Distribution</h3>
-      <svg id="severityChart" viewBox="0 0 400 250" xmlns="http://www.w3.org/2000/svg"></svg>
+      <svg id="severityChart" viewBox="0 0 400 250" role="img" aria-label="Number of findings of each severity" xmlns="http://www.w3.org/2000/svg">
+        {% for bar in severity_bars %}
+        <rect x="{{ bar.x }}" y="{{ bar.y }}" width="50" height="{{ bar.height }}" class="bar-{{ bar.name }}" rx="4" />
+        <text x="{{ bar.middle }}" y="{{ bar.label_y }}" class="bar-{{ bar.name }}" font-size="14" font-weight="bold" text-anchor="middle">{{ bar.count }}</text>
+        <text x="{{ bar.middle }}" y="210" fill="#8b949e" font-size="12" text-anchor="middle">{{ bar.name }}</text>
+        {% endfor %}
+        <line x1="30" y1="190" x2="380" y2="190" stroke="#30363d" />
+      </svg>
     </div>
   </div>
 
+  {% if zt_scorecard %}
   <h2>Zero Trust Scorecard</h2>
   <div class="meta" style="margin-bottom:12px;">
     <span>Score: <strong>{{ zt_scorecard.overall_score }} / {{ zt_scorecard.max_score }}</strong></span>
@@ -1035,7 +1106,12 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   {% if has_stride %}
   <h2>STRIDE Threat Model Coverage</h2>
   <p>Coverage Score: <strong>{{ stride_coverage_score }}%</strong> ({{ stride_covered }}/{{ stride_total_categories }} categories covered, {{ stride_gap_count }} gap(s))</p>
-  <div class="stride-table">{{ stride_table | safe }}</div>
+  <table>
+    <thead><tr><th>Category</th><th>Findings</th><th>Coverage</th></tr></thead>
+    <tbody>
+    {% for cov in stride_coverage %}<tr><td>{{ cov.category }} ({{ cov.id }})</td><td>{{ cov.count }}</td><td>{{ cov.coverage_pct }}%{% if not cov.covered %} (gap){% endif %}</td></tr>{% endfor %}
+    </tbody>
+  </table>
   {% if stride_gap_count > 0 %}
   <h3>Gaps</h3>
   <ul>
@@ -1049,12 +1125,13 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
   <h2>Findings ({{ total_findings }})</h2>
   <table>
     <thead>
-      <tr><th>Severity</th><th>Finding</th><th>File</th><th>Scanner</th><th>Remediation</th></tr>
+      <tr><th>Severity</th><th>Risk</th><th>Finding</th><th>File</th><th>Scanner</th><th>Remediation</th></tr>
     </thead>
     <tbody>
     {% for finding in findings %}
       <tr>
         <td><span class="severity-badge severity-{{ finding.severity }}">{{ finding.severity }}</span></td>
+        <td>{% if finding.risk %}{{ finding.risk }}{% else %}—{% endif %}</td>
         <td>
           <div class="finding-title">{{ finding.title }}</div>
           <div style="font-size:0.8rem;color:var(--text-muted);">{{ finding.description }}</div>
@@ -1069,95 +1146,35 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
     </tbody>
   </table>
 
+  {% if attack_chains %}
+  <h2>Attack Chains ({{ attack_chains | length }})</h2>
+  <p style="margin-bottom:12px;">Findings that are more dangerous together. The risk goes from 0 to 10.</p>
+  {% for chain in attack_chains %}
+  <div class="chain">
+    <strong>{{ chain.id }} &middot; risk {{ chain.risk }}</strong>
+    <p>{{ chain.description }}</p>
+    <ol>{% for step in chain.steps %}<li>{{ step }}</li>{% endfor %}</ol>
+    <p><strong>Recommendation:</strong> {{ chain.recommendation }}</p>
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  {% if policy %}
+  <h2>Policy Results</h2>
+  <p>{{ policy.summary }}.</p>
+  {% for error in policy.errors %}<p><strong>A policy failed:</strong> {{ error }}</p>{% endfor %}
+  {% if policy.actions %}
+  <table>
+    <thead><tr><th>Finding</th><th>Action</th><th>Details</th></tr></thead>
+    <tbody>
+    {% for a in policy.actions %}<tr><td>{{ a.finding }}</td><td>{{ a.action }}</td><td>{{ a.details }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% endif %}
+
   <footer>Generated by ApeGuard v{{ apeguard_version }} &mdash; {{ timestamp }}</footer>
 </div>
-
-<script>
-{% if zt_scorecard %}
-(function() {
-  // Radar Chart
-  const pillars = [
-    {% for p in zt_scorecard.pillars %}
-      { name: "{{ p.name }}", score: {{ p.score }}, maturity: "{{ p.maturity }}" },
-    {% endfor %}
-  ];
-  const radar = document.getElementById('radarChart');
-  if (radar && pillars.length > 0) {
-    const cx = 200, cy = 200, r = 150, levels = 4, n = pillars.length;
-    let html = '';
-    // Grid rings
-    for (let lv = 1; lv <= levels; lv++) {
-      const lr = (r / levels) * lv;
-      html += '<polygon points="';
-      for (let i = 0; i < n; i++) {
-        const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
-        html += (cx + lr * Math.cos(angle)) + ',' + (cy + lr * Math.sin(angle)) + ' ';
-      }
-      html += '" fill="none" stroke="#30363d" stroke-width="1" />';
-    }
-    // Axes
-    for (let i = 0; i < n; i++) {
-      const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
-      html += '<line x1="' + cx + '" y1="' + cy + '" x2="' + (cx + r * Math.cos(angle)) + '" y2="' + (cy + r * Math.sin(angle)) + '" stroke="#30363d" stroke-width="1" />';
-    }
-    // Data polygon
-    const scores = pillars.map(p => p.score / 100);
-    html += '<polygon points="';
-    for (let i = 0; i < n; i++) {
-      const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
-      const pr = r * scores[i];
-      html += (cx + pr * Math.cos(angle)) + ',' + (cy + pr * Math.sin(angle)) + ' ';
-    }
-    html += '" fill="rgba(88,166,255,0.2)" stroke="#58a6ff" stroke-width="2" />';
-    // Data points
-    for (let i = 0; i < n; i++) {
-      const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
-      const pr = r * scores[i];
-      html += '<circle cx="' + (cx + pr * Math.cos(angle)) + '" cy="' + (cy + pr * Math.sin(angle)) + '" r="4" fill="#58a6ff" />';
-    }
-    // Labels
-    for (let i = 0; i < n; i++) {
-      const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
-      const lr = r + 22;
-      const lx = cx + lr * Math.cos(angle);
-      const ly = cy + lr * Math.sin(angle);
-      const anchor = angle > -0.1 && angle < Math.PI - 0.1 ? 'start' : (angle > Math.PI - 0.1 || angle < -Math.PI + 0.1 ? 'end' : 'middle');
-      html += '<text x="' + lx + '" y="' + ly + '" fill="#8b949e" font-size="10" text-anchor="' + anchor + '" dominant-baseline="middle">' + pillars[i].name + '</text>';
-    }
-    radar.innerHTML = html;
-  }
-
-  // Severity Bar Chart
-  const sev = {
-    critical: {{ findings_by_severity.critical }},
-    high: {{ findings_by_severity.high }},
-    medium: {{ findings_by_severity.medium }},
-    low: {{ findings_by_severity.low }},
-    info: {{ findings_by_severity.info }}
-  };
-  const chart = document.getElementById('severityChart');
-  if (chart) {
-    const colors = { critical: '#f85149', high: '#d29922', medium: '#a371f7', low: '#58a6ff', info: '#8b949e' };
-    const labels = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info' };
-    const maxVal = Math.max(sev.critical, sev.high, sev.medium, sev.low, sev.info, 1);
-    const barW = 50, gap = 20, startX = 40, topY = 30, chartH = 180;
-    let html = '';
-    const keys = ['critical','high','medium','low','info'];
-    keys.forEach((k, i) => {
-      const x = startX + i * (barW + gap);
-      const barH = (sev[k] / maxVal) * (chartH - 20);
-      const y = topY + chartH - barH - 20;
-      html += '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + barH + '" fill="' + colors[k] + '" rx="4" />';
-      html += '<text x="' + (x + barW/2) + '" y="' + (y - 6) + '" fill="' + colors[k] + '" font-size="14" font-weight="bold" text-anchor="middle">' + sev[k] + '</text>';
-      html += '<text x="' + (x + barW/2) + '" y="' + (topY + chartH) + '" fill="#8b949e" font-size="10" text-anchor="middle">' + labels[k] + '</text>';
-    });
-    // baseline
-    html += '<line x1="30" y1="' + (topY + chartH - 20) + '" x2="400" y2="' + (topY + chartH - 20) + '" stroke="#30363d" stroke-width="1" />';
-    chart.innerHTML = html;
-  }
-})();
-{% endif %}
-</script>
 </body>
 </html>"##;
 
@@ -1337,6 +1354,121 @@ mod tests {
                 std::fs::read_to_string(path).expect("report test: failed to read output file");
             assert!(!content.is_empty());
         }
+    }
+
+    /// All reports of a scan with an attack chain and a policy, by file name
+    fn reports_with_details() -> std::collections::HashMap<String, String> {
+        let (mut summary, scorecard, mut findings) = create_test_context();
+        findings.reverse();
+        findings[1].title = "a | b\n# <b>title".to_string();
+        findings[1].risk_score = Some(crate::find::UnifiedRiskScore {
+            overall: 0.77,
+            dimensions: crate::find::RiskDimensions {
+                severity: 1.0,
+                confidence: 1.0,
+                context: 1.0,
+                chain: 1.0,
+                zt_pillars: 1.0,
+                grade: 1.0,
+            },
+            score_confidence: 1.0,
+        });
+        let chain = |id: &str, risk_score| crate::find::AttackChain {
+            id: id.to_string(),
+            risk_score,
+            description: format!("Chain {id}"),
+            steps: vec!["First <i>step".to_string()],
+            finding_ids: vec!["F-1".to_string()],
+            recommendation: "Fix it".to_string(),
+        };
+        summary.attack_chains = vec![chain("AC-001", 2.0), chain("AC-002", 9.0)];
+        let policy: crate::policy::PolicyResult = serde_json::from_value(json!({
+            "enabled": true, "policies_loaded": 1, "policy_files": [], "errors": ["bad rule"],
+            "actions_applied": [{"finding_id": "F-1", "action": "escalate", "severity": "Critical"}],
+            "blocked_count": 0, "escalated_count": 1, "downgraded_count": 0,
+            "flagged_count": 0, "tagged_count": 0,
+        }))
+        .expect("policy result");
+
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let (dir, policy) = (tmp.path(), Some(&policy));
+        generate_all_reports(
+            &summary,
+            &findings,
+            &scorecard,
+            dir,
+            None,
+            &[],
+            None,
+            policy,
+        )
+        .expect("markdown");
+        generate_html_report(&summary, &findings, &scorecard, dir, None, None, policy)
+            .expect("html");
+        generate_json_report(&summary, &findings, &scorecard, dir, None, None, policy)
+            .expect("json");
+        std::fs::read_dir(dir)
+            .expect("reports")
+            .map(|entry| {
+                let path = entry.expect("entry").path();
+                let name = path.file_name().expect("name").to_string_lossy();
+                (
+                    name.to_string(),
+                    std::fs::read_to_string(&path).expect("text"),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_report_starts_with_the_most_severe_finding() {
+        for (name, text) in reports_with_details() {
+            if name == "apeguard-report.json" {
+                let report: serde_json::Value = serde_json::from_str(&text).expect("json");
+                assert_eq!(report["findings"][0]["severity"], "Critical");
+                continue;
+            }
+            let critical = text.find("\\>title").or(text.find("&gt;title"));
+            assert!(critical.is_some(), "{name}");
+            assert!(critical < text.find("SQL Injection"), "{name}");
+        }
+    }
+
+    #[test]
+    fn reports_show_chains_risk_and_policies() {
+        let reports = reports_with_details();
+        let technical = &reports["technical-report.md"];
+        let executive = &reports["executive-report.md"];
+        let html = &reports["apeguard-report.html"];
+        for text in [technical, executive, html] {
+            let (low, high) = (text.find("Chain AC-001"), text.find("Chain AC-002"));
+            assert!(high.is_some() && high < low, "highest risk first");
+            assert!(text.contains("1 policy file(s) loaded, 1 escalated"));
+        }
+        assert!(technical.contains("**Risk score:** 77/100"));
+        assert!(executive.contains("risk 77/100"));
+        assert!(technical.contains("**A policy failed:** bad rule"));
+        assert!(html.contains("bad rule"));
+        // Text from the scanned code stays text, in one table cell
+        assert!(technical.contains("| a \\| b \\# \\<b\\>title | Escalate | to Critical |"));
+        assert!(technical.contains("1. First \\<i\\>step"));
+        assert!(!html.contains("<i>step"));
+        let json: serde_json::Value =
+            serde_json::from_str(&reports["apeguard-report.json"]).expect("json");
+        assert!(json["findings"][0]["risk_score"]["overall"].is_number());
+    }
+
+    #[test]
+    fn html_charts_need_no_script() {
+        let html = &reports_with_details()["apeguard-report.html"];
+        // The page's own security policy blocks scripts
+        assert!(html.contains("default-src 'none'") && !html.contains("<script"));
+        assert!(
+            html.contains(r#"<circle cx="200.0" cy="170.0""#),
+            "Identity scores 20"
+        );
+        assert!(html.contains(r#"height="160.0" class="bar-Critical""#));
+        assert!(html.contains(r#"height="0.0" class="bar-Low""#));
     }
 
     #[test]

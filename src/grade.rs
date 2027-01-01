@@ -16,7 +16,8 @@ const PARALLEL_LLM_CALLS: usize = 8;
 
 /// Grade all findings using the adversarial grader.
 ///
-/// Skips findings that already have a grade (e.g. from resume).
+/// Skips findings that already have a grade (e.g. from resume), and secrets: their
+/// text is removed before this, so the model would have to guess.
 /// Gracefully degrades if Ollama is not running.
 ///
 /// Returns the number of findings successfully graded.
@@ -26,9 +27,20 @@ pub async fn grade_findings(
     model: &str,
 ) -> anyhow::Result<u32> {
     // Check if Ollama is available
-    let client = reqwest::Client::builder()
+    let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
-        .build()?;
+        .build()
+    {
+        Ok(client) => client,
+        // For example, a small container without CA certificates
+        Err(e) => {
+            tracing::warn!(
+                "Skipping LLM grading, no HTTP client: {:#}",
+                anyhow::Error::from(e)
+            );
+            return Ok(0);
+        }
+    };
 
     let ping = client.head(format!("{}/api/tags", endpoint)).send().await;
 
@@ -44,8 +56,7 @@ pub async fn grade_findings(
     // assignment order regardless of task completion order.
     let mut work: Vec<(usize, String, String, String)> = Vec::new();
     for (i, f) in findings.iter().enumerate() {
-        // Skip findings that already have a grade (e.g. from resume or previous run)
-        if f.grade.is_some() {
+        if f.grade.is_some() || f.is_secret() {
             continue;
         }
         work.push((
