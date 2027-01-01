@@ -4,6 +4,17 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- The Markdown and HTML reports show attack chains, risk scores and what your policies did. The JSON report has the risk score of every finding
+
+### Changed
+
+- Findings are sorted by severity, then by risk score. The executive report's "Top Findings" were the first ten in any order
+- Findings of one scanner no longer count as a "multi-scanner" attack chain
+- The HTML report's two charts were empty, because the page blocks the script that drew them. They no longer need a script, and the severity chart is also there without a score
+- The HTML report's STRIDE table was shown as raw text
+
 ### Fixed
 
 - TruffleHog (layer 1) stopped after 2 minutes, which is too short for folders with many gigabytes, such as build files. The limit is now 30 minutes

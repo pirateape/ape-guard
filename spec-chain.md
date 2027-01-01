@@ -24,7 +24,7 @@ fragile keyword search. Four `ChainRule`s (min 2 findings each):
 - "Data Exfiltration Path" (injection + credential, multiplier 2.5)
 
 Plus three strategies: same-file grouping, same-directory grouping (fresh findings only),
-multi-scanner confirmation chains (cross_refs ≥ 2), and ZT cross-pillar chains. Risk
+multi-scanner confirmation chains (≥ 2 cross_refs of other scanners), and ZT cross-pillar chains. Risk
 scores capped at 10. Each chain gets an id `AC-NNN`, description, steps, finding_ids, and
 recommendation.
 

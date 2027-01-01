@@ -315,7 +315,7 @@ ApeGuard generates three report types from every scan, stored in `.apeguard/repo
 
 ### Technical Report (`technical-report.md`)
 
-For **engineers**. Lists every finding with file location, severity, CWE/CVSS references, ZT pillars, MITRE ATT&CK tactics, attack chain cross-references, and remediation steps.
+For **engineers**. Lists every finding with file location, severity, CWE/CVSS references, ZT pillars, MITRE ATT&CK tactics, risk score, and remediation steps. Also has the attack chains and what your policies did.
 
 ### Executive Report (`executive-report.md`)
 
@@ -329,7 +329,7 @@ For **engineering managers**. Prioritized remediation plan organized by time hor
 
 - **JSON** (`apeguard-report.json`) — Machine-readable output for CI/CD pipelines and tool integration
 - **SARIF 2.1** (`apeguard-report.sarif`) — Standardized format for GitHub Security tab and SARIF-compatible tooling
-- **HTML** (`apeguard-report.html`) — Self-contained dark-themed report with severity badges, ZT scorecard cards, and architecture diagram
+- **HTML** (`apeguard-report.html`) — Self-contained dark-themed report with charts, the ZT scorecard, findings, attack chains, and architecture diagram
 
 ---
 

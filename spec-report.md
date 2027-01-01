@@ -21,8 +21,11 @@ MITRE ATT&CK, attack-chain cross-refs, remediation), `executive-report.md` (lead
 summary, severity breakdown, ZT scorecard, top risks, trends), `roadmap-report.md` (engineering
 managers — prioritized remediation by horizon Immediate/Short-term/Long-term, by ZT pillar
 and severity). Output formats: Markdown, JSON, SARIF 2.1, HTML (self-contained dark theme
-with severity badges, ZT scorecard cards, Mermaid architecture diagram). `ReportType`:
+with charts, ZT scorecard cards, Mermaid architecture diagram). `ReportType`:
 Technical / Executive / Roadmap.
+
+`src/report/details.rs` prepares what all formats share: the order of the findings (severity,
+then risk score), attack chains, policy results and the coordinates of the charts.
 
 ## Boundary
 
@@ -36,4 +39,8 @@ Technical / Executive / Roadmap.
 - `generate_all_reports` accepts optional `stride_result` and `policy_result` for report
   enrichment; report regeneration from cache passes `None` for those.
 - Without a Zero Trust score, reports say "Not scored" and list the scanners that didn't run.
+- The HTML report has a Content-Security-Policy without scripts, as it holds text from the scanned
+  code. Charts are SVG drawn by the template.
+- Text from findings, chains and policies goes through `markdown_escape` or `markdown_line` in
+  Markdown. Tera escapes it in HTML: never use `| safe` there.
 - `compare --format html` is written by `main.rs`, not this module.

@@ -215,9 +215,14 @@ pub fn build_attack_chains(findings: &[CanonicalFinding]) -> Vec<AttackChain> {
 
     // --- Strategy 3: Multi-scanner confirmation chains ---
     for finding in findings {
-        if finding.cross_refs.len() >= 2 {
-            let related_ids: Vec<String> = finding
-                .cross_refs
+        // Another finding of the same scanner confirms nothing: a lock file has many
+        let others: Vec<_> = finding
+            .cross_refs
+            .iter()
+            .filter(|cr| cr.scanner != finding.scanner)
+            .collect();
+        if others.len() >= 2 {
+            let related_ids: Vec<String> = others
                 .iter()
                 .map(|cr| format!("{}-{}", cr.scanner, cr.rule_id))
                 .collect();
@@ -232,7 +237,7 @@ pub fn build_attack_chains(findings: &[CanonicalFinding]) -> Vec<AttackChain> {
                 steps: vec![
                     format!("{} detected by {}", finding.rule_id, finding.scanner),
                     format!(
-                        "Confirmed by {} other scanners: {}",
+                        "Confirmed by {} findings of other scanners: {}",
                         related_ids.len(),
                         related_ids.join(", ")
                     ),
@@ -756,6 +761,27 @@ mod tests {
             !confirmation_chains.is_empty(),
             "Multi-scanner confirmations should generate chains"
         );
+    }
+
+    #[test]
+    fn findings_of_the_same_scanner_do_not_confirm_each_other() {
+        let same = |rule: &str| CrossReference {
+            scanner: ScannerType::TrivyVuln,
+            rule_id: rule.into(),
+        };
+        let findings = vec![make_finding(
+            "1",
+            "CVE-1",
+            "A vulnerability",
+            Severity::High,
+            "package-lock.json",
+            1,
+            ScannerType::TrivyVuln,
+            vec![same("CVE-2"), same("CVE-3")],
+            None,
+            vec![],
+        )];
+        assert!(build_attack_chains(&findings).is_empty());
     }
 
     // -----------------------------------------------------------------------
