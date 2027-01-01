@@ -2,7 +2,7 @@
 # Integrates ApeGuard Layers 1-12, LLM red-teaming and an AWS S3 check
 #
 # Layers:
-#   1: Secrets (Gitleaks + TruffleHog)
+#   1: Secrets (Betterleaks + TruffleHog)
 #   2: SAST (Semgrep)
 #   3: SCA (Trivy vuln + secret + misconfig)
 #   4: Container (Trivy image scanning)
@@ -60,7 +60,7 @@ jobs:
       # so the report lists them as not run.
       - name: Install scanners
         env:
-          GITLEAKS_VERSION: "8.24.2"
+          BETTERLEAKS_VERSION: "2.0.3"
           TRIVY_VERSION: "0.70.0"
           SEMGREP_VERSION: "1.188.0"
         run: |
@@ -72,16 +72,16 @@ jobs:
             sudo tar xzf "$3" -C /usr/local/bin "$5"
           }
           cd "$RUNNER_TEMP"
-          install_release gitleaks/gitleaks "$GITLEAKS_VERSION" \
-            "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            "gitleaks_${GITLEAKS_VERSION}_checksums.txt" gitleaks
+          install_release betterleaks/betterleaks "$BETTERLEAKS_VERSION" \
+            "betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz" \
+            checksums.txt betterleaks
           install_release aquasecurity/trivy "$TRIVY_VERSION" \
             "trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
             "trivy_${TRIVY_VERSION}_checksums.txt" trivy
           # Older Semgrep versions need pkg_resources, which newer setuptools lack,
           # and don't start on Python 3.14
           uv tool install --python 3.12 --with "setuptools<81" "semgrep==${SEMGREP_VERSION}"
-          gitleaks version && trivy --version && semgrep --version
+          betterleaks version && trivy --version && semgrep --version
       - name: Build ApeGuard
         run: cargo build --release
       - name: Run ApeGuard scan (Layers 1-7)

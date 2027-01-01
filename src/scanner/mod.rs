@@ -420,6 +420,7 @@ pub enum ScannerError {
 
 mod ai_files;
 pub mod aws_s3;
+pub mod betterleaks;
 pub mod checkov;
 pub mod container;
 pub mod context_drift;
@@ -432,3 +433,4 @@ pub mod terraform;
 pub mod tls;
 pub mod trivy;
 pub mod trufflehog;
+pub mod zizmor;

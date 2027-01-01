@@ -39,7 +39,7 @@ What happened instead? Include error output, panics, or unexpected results.
 - **OS:** <!-- e.g., macOS 14.5, Ubuntu 22.04, Windows 11 -->
 - **ApeGuard version:** <!-- `apeguard version` output -->
 - **Scanner versions** (if relevant):
-  - Gitleaks:
+  - Betterleaks or Gitleaks:
   - Semgrep:
   - Trivy:
   - Nuclei:

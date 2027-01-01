@@ -7,6 +7,13 @@ All notable changes to ApeGuard are documented here.
 ### Added
 
 - Layer 9 also checks the files that make an AI coding assistant or VS Code run code in the scanned folder: hooks, settings that hold a command, tasks that run when the folder is opened, actions that are approved in advance, and hidden characters in instructions. It covers Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and VS Code. **Expect more findings in layer 9 if you use these**. ApeGuard reports what can run, not whether it is harmful
+- Layer 13 checks GitHub Actions workflows with [zizmor](https://docs.zizmor.sh), for example for untrusted text in a command, actions that aren't pinned and rights that are too wide. It works offline and is not on by default. zizmor is a separate install, and `binaries.zizmor` sets its path
+
+### Changed
+
+- Layer 1 uses [Betterleaks](https://github.com/betterleaks/betterleaks) 2 or later when it is installed. It is the successor of Gitleaks, which only gets security fixes. **Findings can differ:** Betterleaks also reports passwords and database addresses, and it leaves out some secrets that have no ID near them, such as an Azure client secret on its own. Gitleaks is still used when it is the only one installed, when `binaries.gitleaks` is set, or when you use your own rules with `GITLEAKS_CONFIG`
+- Findings of Betterleaks have `Betterleaks` as their scanner. **Policies that look for `Gitleaks` need both names**
+- The Docker image has Betterleaks instead of Gitleaks
 
 ## [2.2.0] — 2027-01-01
 

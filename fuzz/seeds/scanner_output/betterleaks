@@ -1,0 +1,1 @@
+{"schema_version":"1","findings":[{"rule_id":"generic-password","description":"d","confidence":"low","match":{"full":"f","value":"v"},"attributes":{"git.sha":"a1","git.author_name":"n"},"location":{"path":"a.py","start_line":1}}],"scan":{"state":"complete"}}

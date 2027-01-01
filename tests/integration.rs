@@ -539,7 +539,7 @@ echo "[]" >"$out"
             .scan("1", &[])
             .code(2)
             .stdout(predicate::str::contains("ApeGuard Scan Incomplete"))
-            .stderr(predicate::str::contains("gitleaks: not installed"));
+            .stderr(predicate::str::contains("betterleaks: not installed"));
 
         let report = machine.report();
         assert!(report["scorecard"].is_null());
@@ -547,7 +547,7 @@ echo "[]" >"$out"
         assert_eq!(report["summary"]["scanners_used"], serde_json::json!([]));
         assert_eq!(
             report["summary"]["scanners_not_run"][0],
-            serde_json::json!({"name": "gitleaks", "reason": "not installed"})
+            serde_json::json!({"name": "betterleaks", "reason": "not installed"})
         );
         let text = machine.all_text("out");
         assert!(text.contains("Not scored"));
@@ -797,6 +797,180 @@ echo '[{"check_type":"terraform","results":{"failed_checks":[{"check_id":"CKV_AW
 "summary":{"failed":1,"parsing_errors":0}}]'
 exit 1
 "#;
+
+    /// Behaves like Betterleaks 2: needs a mode for folders or git, and gives
+    /// exit code 2 when it didn't finish
+    const BETTERLEAKS: &str = r#"#!/bin/sh
+[ "$1" = version ] && echo 2.0.3 && exit 0
+mode="$1"; state=complete; code=1
+case "$mode" in fs|git) ;; *) echo "unknown command" >&2; exit 2 ;; esac
+shift
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output) out="$2"; shift ;;
+    --validate=false) no_validate=1 ;;
+    --analyze=false) no_analyze=1 ;;
+    --no-allow-signatures) strict=1 ;;
+    --*) ;;
+    *) src="$1" ;;
+  esac
+  shift
+done
+[ "$no_validate$no_analyze" = 11 ] || { echo "would send the secrets away" >&2; exit 2; }
+[ -e "$src/unreadable" ] && state=incomplete && code=2
+finding() {
+  echo '{"rule_id":"'"$1"'","description":"d","confidence":"high",
+  "match":{"full":"made-up-secret-value-1234567890","value":"made-up-secret-value-1234567890"},
+  "attributes":{"resource":"'"$mode"'"},"location":{"path":"'"$2"'config.py","start_line":3}}'
+}
+case "$mode" in git) folder= ;; *) folder="$src/" ;; esac
+{
+  echo '{"schema_version":"1","findings":['
+  finding "$mode-token" "$folder"
+  [ -n "$strict" ] && echo "," && finding excluded-token "$folder"
+  echo '],"scan":{"state":"'"$state"'"}}'
+} >"$out"
+exit $code
+"#;
+
+    #[test]
+    fn betterleaks_replaces_gitleaks() {
+        let machine = Machine::new(&[
+            ("betterleaks", BETTERLEAKS),
+            ("gitleaks", GITLEAKS_FINDS_ONE),
+        ]);
+        machine.scan("1", &[]).success();
+        assert_eq!(finding_rules(&machine), ["fs-token"]);
+        assert_eq!(machine.report()["findings"][0]["file"], "code/config.py");
+        assert!(!machine.all_text("out").contains(SECRET));
+        assert!(!machine.all_text("home").contains(SECRET));
+    }
+
+    #[test]
+    fn betterleaks_scans_the_history_of_a_repository() {
+        let machine = Machine::new(&[("betterleaks", BETTERLEAKS)]);
+        std::fs::create_dir(machine.path("code/.git")).unwrap();
+        machine.scan("1", &["--strict"]).success();
+        let mut rules = finding_rules(&machine);
+        rules.sort();
+        assert_eq!(rules, ["excluded-token", "git-token"]);
+    }
+
+    #[test]
+    fn betterleaks_that_did_not_finish_is_not_clean() {
+        let machine = Machine::new(&[("betterleaks", BETTERLEAKS)]);
+        std::fs::write(machine.path("code/unreadable"), "").unwrap();
+        machine
+            .scan("1", &[])
+            .code(2)
+            .stderr(predicate::str::contains("betterleaks: failed"));
+    }
+
+    #[test]
+    fn gitleaks_stays_when_it_was_set_up_on_purpose() {
+        let machine = Machine::new(&[
+            ("betterleaks", BETTERLEAKS),
+            ("gitleaks", GITLEAKS_FINDS_ONE),
+        ]);
+        let config = format!(
+            "layers: [1]\noutput_dir: out\nreport:\n  formats: [json]\n  types: [exec]\nbinaries:\n  gitleaks: {}\n",
+            machine.path("bin/gitleaks").display()
+        );
+        machine
+            .run_with_config(&config, &["scan", "code"])
+            .success();
+        assert_eq!(finding_rules(&machine), ["generic-api-key"]);
+    }
+
+    /// Behaves like zizmor: obeys comments, `.gitignore` and settings unless told
+    /// otherwise, skips a file that it can't read unless told to be strict, and
+    /// has its own exit codes for findings (10 to 14) and nothing to check (3)
+    const ZIZMOR: &str = r#"#!/bin/sh
+[ "$1" = --version ] && echo "zizmor 1.34.0" && exit 0
+for arg in "$@"; do
+  case "$arg" in
+    --offline) offline=1 ;;
+    --no-config) no_config=1 ;;
+    --collect=all) all=1 ;;
+    --no-ignores) no_ignores=1 ;;
+    --strict-collection) strict=1 ;;
+    /*) dir="$arg" ;;
+  esac
+done
+[ -n "$offline" ] || { echo "would use the network" >&2; exit 1; }
+[ -n "$all" ] || { echo '[]'; exit 0; }
+[ -n "$no_config" ] || [ -n "$ZIZMOR_CONFIG" ] || { echo '[]'; exit 0; }
+w="$dir/.github/workflows"
+[ -e "$w/crash.yml" ] && { echo "crashed" >&2; exit 1; }
+[ -e "$w/broken.yml" ] && [ -n "$strict" ] && { echo "failed to load" >&2; exit 1; }
+[ -e "$w/a.yml" ] || { echo "no inputs collected" >&2; exit 3; }
+finding() {
+  echo '{"ident":"'"$1"'","desc":"d","url":"u","determinations":{"confidence":"High","severity":"High"},
+  "locations":[{"symbolic":{"key":{"Local":{"verbatim_path":"'"$w"'/a.yml"}},"kind":"Primary"},
+  "concrete":{"location":{"start_point":{"row":6,"column":2}},"feature":"made-up-secret-value-1234567890"}}]}'
+}
+echo "["; finding template-injection
+[ -n "$no_ignores" ] && echo "," && finding unpinned-uses
+echo "]"
+exit 14
+"#;
+
+    fn machine_with_workflows(files: &[&str]) -> Machine {
+        let machine = Machine::new(&[("zizmor", ZIZMOR)]);
+        std::fs::create_dir_all(machine.path("code/.github/workflows")).unwrap();
+        for file in files {
+            let file = format!("code/.github/workflows/{file}");
+            std::fs::write(machine.path(&file), "").unwrap();
+        }
+        machine
+    }
+
+    #[test]
+    fn workflow_layer_reports_the_file_below_the_scanned_folder() {
+        let machine = machine_with_workflows(&["a.yml"]);
+        machine.scan("13", &[]).success();
+        assert_eq!(finding_rules(&machine), ["template-injection"]);
+        let finding = &machine.report()["findings"][0];
+        assert_eq!(finding["file"], ".github/workflows/a.yml");
+        assert_eq!(finding["line"], 7);
+        assert!(!machine.all_text("out").contains(SECRET));
+    }
+
+    #[test]
+    fn workflow_layer_accepts_a_folder_without_workflows() {
+        let machine = machine_with_workflows(&[]);
+        machine.scan("13", &[]).success();
+        assert!(finding_rules(&machine).is_empty());
+    }
+
+    #[test]
+    fn workflow_layer_reports_ignored_problems_when_strict() {
+        let machine = machine_with_workflows(&["a.yml"]);
+        machine.scan("13", &["--strict"]).success();
+        let mut rules = finding_rules(&machine);
+        rules.sort();
+        assert_eq!(rules, ["template-injection", "unpinned-uses"]);
+    }
+
+    #[test]
+    fn workflow_layer_reports_that_a_file_was_not_checked() {
+        let machine = machine_with_workflows(&["a.yml", "broken.yml"]);
+        machine.scan("13", &[]).success();
+        let mut rules = finding_rules(&machine);
+        rules.sort();
+        assert_eq!(rules, ["ZIZMOR-UNREADABLE", "template-injection"]);
+    }
+
+    #[test]
+    fn workflow_layer_that_checked_nothing_is_not_clean() {
+        for files in [["broken.yml"], ["crash.yml"]] {
+            let machine = machine_with_workflows(&files);
+            machine
+                .scan("13", &[])
+                .failure()
+                .stderr(predicate::str::contains("zizmor: failed"));
+        }
+    }
 
     fn finding_rules(machine: &Machine) -> Vec<String> {
         let report = machine.report();
