@@ -1,5 +1,6 @@
 // ApeGuard CLI Argument Parsing
 use clap::{Parser, Subcommand, ValueEnum};
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(
@@ -80,6 +81,11 @@ pub enum Command {
         /// Exit code behavior
         #[arg(long, default_value = "never")]
         fail_on: FailOnThreshold,
+
+        /// Only fail on findings that an earlier JSON report (`apeguard-report.json`)
+        /// doesn't have. Needs --fail-on or --ci
+        #[arg(long, value_name = "FILE")]
+        baseline: Option<PathBuf>,
 
         /// Resume a previous scan, skipping completed layers
         #[arg(long)]

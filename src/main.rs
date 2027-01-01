@@ -5,6 +5,7 @@
 // P3/P4 stubs and future features — applied per-module, not globally
 // e.g. #[allow(dead_code)] on specific unused pub items in arch.rs, stride.rs
 pub(crate) mod arch;
+pub(crate) mod baseline;
 pub(crate) mod cache;
 pub(crate) mod chain;
 mod cli;
@@ -109,6 +110,7 @@ async fn main() -> anyhow::Result<()> {
             web,
             container,
             fail_on,
+            baseline,
             resume,
             grade,
             stride,
@@ -128,6 +130,7 @@ async fn main() -> anyhow::Result<()> {
                 layers: &cfg.layers,
                 severity: &cfg.severity_filter()?,
                 fail_on: effective_fail_on,
+                baseline: baseline.as_deref(),
                 output_dir: &cfg.output_dir,
                 no_cache: *no_cache,
                 quiet: args.quiet,

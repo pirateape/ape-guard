@@ -45,6 +45,7 @@ orchestrate.rs ─┼─ scanner/  (16 scanner impls + Scanner trait; each impor
           ├─ stride.rs   ─────────────────────────── imports find
           ├─ policy.rs   ─────────────────────────── imports find + policy_pack (built-in rules)
           ├─ reachability.rs ─────────────────────── imports find
+          ├─ baseline.rs ─────────────────────────── imports find
           └─ filter.rs   ─┐                         imports find + config::FilterConfig
                           │
 config.rs ────────────────┘ (owned by config; filter reads it)
@@ -58,7 +59,7 @@ Scan pipeline stage order (in `orchestrate::run_scan`):
 4. `dedup::cross_reference` — link findings at the same (file, line)
 5. `dedup::deduplicate` — drop findings reported more than once
 6. `reachability::analyze_reachability` + `apply_reachability` — opt-in; mark reachable/unreachable
-7. `filter::apply_fp_filters` — 6-stage false-positive suppression
+7. `filter::apply_fp_filters` — 7-stage false-positive suppression, with the accepted findings last
 8. `llm::enhance_remediations` — opt-in Ollama remediation
 9. `grade::grade_findings` — opt-in adversarial grading (Ollama), then `filter::apply_grade_rejection`
    drops the findings it rejected
@@ -66,7 +67,7 @@ Scan pipeline stage order (in `orchestrate::run_scan`):
 11. Severity filter (`filter_by_severity`)
 12. `policy::evaluate_policies` — opt-in Rego/OPA; uses the built-in hardening pack (`policy_pack.rs`,
     `policies/hardening.rego`) when the policy folder has no `.rego` files
-13. Fail-on threshold check (`check_fail_on`)
+13. Fail-on threshold check (`failing`), without what `--baseline` knows
 14. `chain::build_attack_chains`
 15. `score::score_all_findings` — 6-dimension risk score
 16. `stride::analyze_stride_coverage` — opt-in

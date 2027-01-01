@@ -180,6 +180,7 @@ apeguard report
 | `--format`        | Output format(s): `md`, `json`, `sarif`, `html`. The markdown reports are always written |
 | `--reports`       | Report type(s): `tech`, `exec`, `roadmap`                                                |
 | `--fail-on`       | Exit code behavior: `never`, `high`, `critical`. Also counts what `--severity` leaves out |
+| `--baseline`      | An earlier `apeguard-report.json`: only findings that it doesn't have count for `--fail-on`. See [Known findings](#known-findings) |
 | `--ci`            | Same as `--fail-on high`, unless `--fail-on` is set                                      |
 | `--output-dir`    | Report output directory (default: `.apeguard/reports`)                                   |
 | `--strict`        | Also report secrets and code problems that a comment in the code excludes                |
@@ -397,6 +398,7 @@ filters:
   exclude_vendor: true # also build output, such as dist and target
   exclude_examples: false
   exclude_paths: [] # your own: parts of a path. These also hide secrets
+  accepted: [] # see "Known findings"
 policy:
   enabled: false # same as --policy
   policy_dir: .apeguard/policies # starts at the folder of this file
@@ -405,6 +407,32 @@ policy:
 `apeguard init` writes every available setting. The scan cache is kept in your user cache folder (`~/.cache/apeguard`, or `~/Library/Caches/apeguard` on macOS) unless `cache.path` is set. Scans older than `cache.ttl_hours` (default 2160, which is 90 days) are deleted; 0 keeps them all.
 
 Policies are never read from the scanned folder unless you choose it, because they can hide findings. Without `policy_dir`, ApeGuard looks in `~/.apeguard/policies`.
+
+### Known findings
+
+To use `--fail-on` in a project that already has findings, keep a JSON report and only fail on what is new:
+
+```bash
+apeguard scan --format json --output-dir baseline
+apeguard scan --ci --baseline baseline/apeguard-report.json
+```
+
+The reports still show every finding. A finding counts as known when the rule, file and severity are the same, also when it moved to another line. So if you fix one and add another of the same kind in the same file, the new one isn't noticed. Make the baseline with the same layers and without `--severity`. In CI, take it from a place that a pull request can't change, such as the main branch.
+
+To leave a finding out for good, accept it in the config file, with a reason:
+
+```yaml
+filters:
+  accepted:
+    - rule: CVE-2024-12345 # the rule in the report
+      reason: We don't use the affected function
+      expires: 2027-06-30 # optional: the last day that this counts
+    - rule: generic-api-key
+      file: docs/example.md # a file, or a folder and everything in it
+      reason: Made-up key in the manual
+```
+
+Without `file`, an entry counts everywhere, but never for secrets. Accepted findings are not in the reports or the Zero Trust score. They are part of the "Hidden by filters" number.
 
 Command-line options win over `APEGUARD_LAYERS`, `APEGUARD_SEVERITY` and `APEGUARD_OUTPUT_DIR`, which win over the config file. A wrong value or a missing `--config` file is an error.
 
@@ -502,6 +530,7 @@ src/
 ├── report/
 │   └── mod.rs         # Report generator (markdown, JSON, SARIF, HTML)
 ├── dedup.rs           # Finding deduplication
+├── baseline.rs        # Findings of an earlier scan, for --baseline
 ├── filter.rs          # False-positive suppression
 ├── reachability.rs    # Import-graph reachability
 ├── policy.rs          # Policy-as-Code (Rego)

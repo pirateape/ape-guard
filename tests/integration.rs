@@ -1498,6 +1498,95 @@ policy_actions contains entry if {
         assert!(text.contains("| **Hidden by filters** | 1 |"), "{text}");
     }
 
+    fn scan_accepting(machine: &Machine, accepted: &str) -> assert_cmd::assert::Assert {
+        let config = format!("filters:\n  accepted:\n{accepted}");
+        let mut args = vec!["scan", "code", "--layers", "1", "--output-dir", "out"];
+        args.extend(["--format", "json", "--ci"]);
+        machine.run_with_config(&config, &args)
+    }
+
+    #[test]
+    fn an_accepted_finding_passes_and_is_counted_as_hidden() {
+        let machine = Machine::new(&[("gitleaks", &gitleaks_finds("src/config.py"))]);
+        let entry =
+            "    - rule: aws-access-token\n      file: src/config.py\n      reason: made up\n";
+        scan_accepting(&machine, entry)
+            .success()
+            .stdout(predicate::str::contains("Hidden:  1"));
+        assert_eq!(found(&machine), 0);
+
+        // Until the day that was set
+        scan_accepting(&machine, &format!("{entry}      expires: 2020-01-31\n"))
+            .code(1)
+            .stderr(predicate::str::contains("2020-01-31"));
+        assert_eq!(found(&machine), 1);
+    }
+
+    #[test]
+    fn accepting_without_a_reason_or_with_a_typo_is_an_error() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_NOTHING)]);
+        for entry in [
+            "    - rule: a\n",
+            "    - rule: a\n      reason: ' '\n",
+            "    - rule: ''\n      reason: b\n",
+            "    - rule: a\n      reason: b\n      file: ./\n",
+            "    - rule: a\n      reason: b\n      expire: 2020-01-31\n",
+        ] {
+            scan_accepting(&machine, entry)
+                .code(1)
+                .stderr(predicate::str::contains("can't use the config file"));
+        }
+    }
+
+    #[test]
+    fn with_a_baseline_only_new_findings_fail_the_scan() {
+        let machine = Machine::new(&[("gitleaks", &gitleaks_finds("config.py"))]);
+        machine.scan("1", &["--ci"]).code(1);
+        let base = machine.path("base.json");
+        std::fs::copy(machine.path("out/apeguard-report.json"), &base).unwrap();
+        let gate = ["--ci", "--baseline", "base.json"];
+
+        // The finding is still in the report, and may have moved to another line
+        machine.scan("1", &gate).success();
+        assert_eq!(found(&machine), 1);
+        let gitleaks = machine.path("bin/gitleaks");
+        let moved = gitleaks_finds("config.py").replace(":3", ":9");
+        std::fs::write(&gitleaks, moved).unwrap();
+        machine.scan("1", &gate).success();
+
+        std::fs::write(&gitleaks, gitleaks_finds("other.py")).unwrap();
+        machine
+            .scan("1", &gate)
+            .code(1)
+            .stderr(predicate::str::contains("other.py"));
+        // Also when the report leaves it out
+        machine
+            .scan("1", &[&gate[..], &["--severity", "critical"]].concat())
+            .code(1);
+    }
+
+    #[test]
+    fn a_baseline_that_cannot_be_used_is_an_error() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_NOTHING)]);
+        std::fs::write(machine.path("base.json"), "{}").unwrap();
+        for file in ["missing.json", "base.json"] {
+            machine
+                .scan("1", &["--ci", "--baseline", file])
+                .code(1)
+                .stderr(predicate::str::contains(file));
+        }
+        // It would have no effect
+        std::fs::write(
+            machine.path("base.json"),
+            r#"{"summary":{"target":"code"},"findings":[]}"#,
+        )
+        .unwrap();
+        machine
+            .scan("1", &["--baseline", "base.json"])
+            .code(1)
+            .stderr(predicate::str::contains("--fail-on"));
+    }
+
     #[test]
     fn resume_does_not_use_results_of_another_folder() {
         let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_NOTHING)]);

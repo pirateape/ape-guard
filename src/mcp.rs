@@ -583,6 +583,7 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
             layers: &layers,
             severity: &crate::cli::SeverityFilter::All,
             fail_on: &crate::cli::FailOnThreshold::Never,
+            baseline: None,
             output_dir: reports.path(),
             no_cache: false,
             quiet: true, // stdout is for MCP messages only
