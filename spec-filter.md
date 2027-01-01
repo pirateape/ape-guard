@@ -46,7 +46,7 @@ A rejected secret (`CanonicalFinding::is_secret`) is always kept, here and in st
   `min_severity=None`.
 - The built-in exclusions compare whole folder names, and only below the scanned folder (`target`).
 - They never hide secrets (`CanonicalFinding::is_secret`), nor website and image findings, whose location
-  isn't a source file. `exclude_paths` is the user's own choice and applies to everything.
+  isn't a source file, nor malicious packages, which run when they are installed. `exclude_paths` is the user's own choice and applies to everything.
 - The number removed goes into `ScanSummary.findings_hidden`, so that nothing is hidden silently.
 - `FilterConfig` is owned by `config.rs`; `filter.rs` reads it (read-only direction).
 

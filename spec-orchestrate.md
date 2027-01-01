@@ -31,7 +31,7 @@ scoring → STRIDE → report generation. It also holds `ScanArgs` (pipeline arg
 ## Boundary
 
 - **Allowed deps:** `cli`, `config`, `cache`, `chain`, `dedup`, `filter`, `find`,
-  `grade`, `llm`, `normalize`, `policy`, `reachability`, `report`, `scanner` (all 13
+  `grade`, `llm`, `normalize`, `policy`, `reachability`, `report`, `scanner` (all 14
   impls), `score`, `stride`, `tokio`, `futures`, `sha2`, `chrono`, `serde_json`,
   `std::fs`, `tracing`.
 - **Forbidden reaches:** `main.rs` and `mcp.rs` import it only for `run_scan` and its arguments and result; leaf analysis modules must not import orchestrate (no cycles).

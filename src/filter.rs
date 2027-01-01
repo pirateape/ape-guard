@@ -213,12 +213,16 @@ fn is_excluded_path(path: &Path, config: &FilterConfig) -> bool {
 
 /// Whether the built-in exclusions may apply to a finding at all. They are meant
 /// for source code: a leaked secret is real wherever it is, and the location of a
-/// website or image finding only looks like a source file.
+/// website or image finding only looks like a source file. A malicious package runs
+/// when it is installed, also in a test project.
 fn is_about_source_code(f: &CanonicalFinding) -> bool {
     !f.is_secret()
         && !matches!(
             f.scanner,
-            ScannerType::Nuclei | ScannerType::Zap | ScannerType::TrivyContainer
+            ScannerType::Nuclei
+                | ScannerType::Zap
+                | ScannerType::TrivyContainer
+                | ScannerType::OsvScanner
         )
 }
 

@@ -62,7 +62,9 @@ impl CanonicalFinding {
     pub fn subject(&self) -> (Option<&str>, &[String]) {
         let commit = self.location.commit.as_deref().filter(|c| !c.is_empty());
         let package = match self.scanner {
-            ScannerType::TrivyVuln | ScannerType::TrivyContainer => self.tags.as_slice(),
+            ScannerType::TrivyVuln | ScannerType::TrivyContainer | ScannerType::OsvScanner => {
+                self.tags.as_slice()
+            }
             _ => &[],
         };
         (commit, package)
@@ -215,6 +217,7 @@ pub enum ScannerType {
     AwsS3,          // Layer 11: AWS S3 bucket permission scanning
     TlsCertificate, // Layer 12: TLS certificate auditing
     Zizmor,         // Layer 13: GitHub Actions workflows
+    OsvScanner,     // Layer 14: malicious packages
     Custom(String),
 }
 
@@ -239,6 +242,7 @@ impl std::fmt::Display for ScannerType {
             ScannerType::AwsS3 => write!(f, "AwsS3"),
             ScannerType::TlsCertificate => write!(f, "TlsCertificate"),
             ScannerType::Zizmor => write!(f, "zizmor"),
+            ScannerType::OsvScanner => write!(f, "OSV-Scanner"),
             ScannerType::Custom(name) => write!(f, "{}", name),
         }
     }

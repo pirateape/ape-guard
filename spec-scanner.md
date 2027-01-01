@@ -1,7 +1,7 @@
 ---
 id: apeguard-scanner
 type: module-design
-title: scanner/ — Scanner trait + 16 scanner implementations
+title: scanner/ — Scanner trait + 17 scanner implementations
 status: draft
 parent: apeguard-architecture
 depends-on: [apeguard-find]
@@ -11,7 +11,7 @@ covers: []
 tags: []
 ---
 
-# scanner/ — Scanner trait + 16 scanner implementations
+# scanner/ — Scanner trait + 17 scanner implementations
 
 ## Responsibility
 
@@ -22,7 +22,7 @@ shared helpers: `binary_exists`, `generate_finding_id` (AG-{SCANNER}-{DATE}-{NON
 `run_in_empty_folder`, `TempFolder`, and `reject_flag_like_arg` (argument-injection
 guard for scanner targets).
 
-The directory holds 15 scanner implementations, each wrapping an external CLI or native
+The directory holds 16 scanner implementations, each wrapping an external CLI or native
 Rust logic:
 
 - `betterleaks.rs` — Betterleaks 2 secrets (Layer 1), always with `--validate=false --analyze=false`, so that no secret
@@ -48,6 +48,10 @@ Rust logic:
 - `tls.rs` — TlsScanner (Layer 12, expiry of certificate files in the scanned folder)
 - `zizmor.rs` — zizmor for GitHub Actions workflows (Layer 13), always with `--offline`. Exit code 3 means that there
   is nothing to check. A file that it can't read is a `ZIZMOR-UNREADABLE` finding
+- `osv.rs` — OSV-Scanner 2 for known malicious packages (Layer 14): only `MAL-` entries, because Trivy has the
+  vulnerabilities. With `--offline --download-offline-databases`, so the lists come here and no package name goes out.
+  Exit code 127 stands for a file that can't be read, which is an `OSV-NOT-CHECKED` finding, and for every failure.
+  The messages tell them apart, and an unknown message is a failure
 
 `ScannerResult` is `Complete` / `NotInstalled` (with install hint) / `Error`.
 `ScannerError` covers NotFound, InvalidArgument, ExecutionFailed, ParseFailed, Timeout, Io.
@@ -81,6 +85,7 @@ Rust logic:
     history from the `.git` folder, or the files through a link with a random name that no entry matches.
   - Semgrep gets `--x-semgrepignore-filename` when there is a `.semgrepignore`. The option is internal to
     Semgrep (1.120 or later); without it the layer fails.
+  - OSV-Scanner gets `--config` with an empty file, and `--no-ignore` against a `.gitignore`.
   - zizmor gets `--no-config`, unless the user set `ZIZMOR_CONFIG`, and `--collect=all`, as it otherwise skips
     what a `.gitignore` lists.
   - Comments in the code (`gitleaks:allow`, `nosemgrep`, `trivy:ignore`, `checkov:skip`) still work. With
