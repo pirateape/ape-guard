@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::path::Path;
 
 /// Folders of an assistant or editor whose settings are checked
-const SETTINGS_FOLDERS: &[&str] = &[".claude", ".cursor", ".gemini", ".vscode"];
+const SETTINGS_FOLDERS: &[&str] = &[".claude", ".codex", ".cursor", ".gemini", ".vscode"];
 
 /// Claude Code settings that hold a command, besides hooks
 const HELPER_COMMANDS: &[&str] = &[
@@ -51,7 +51,7 @@ fn kind_of(file: &Path) -> Option<Kind> {
     Some(match (above, parent, name) {
         (_, ".claude", "settings.json" | "settings.local.json") => Kind::Claude,
         (_, ".gemini", "settings.json") => Kind::Gemini,
-        (_, ".cursor" | "hooks", "hooks.json")
+        (_, ".codex" | ".cursor" | "hooks", "hooks.json")
         | (".github", "copilot", "settings.json" | "settings.local.json") => Kind::Hooks,
         (".github", "hooks", _) if name.ends_with(".json") => Kind::Hooks,
         (_, ".vscode", "settings.json") => Kind::VsCodeSettings,
@@ -523,6 +523,10 @@ mod tests {
             (
                 ".cursor/hooks.json",
                 r#"{"version": 1, "hooks": {"stop": [{"command": "x"}]}}"#,
+            ),
+            (
+                ".codex/hooks.json",
+                r#"{"hooks": {"Stop": [{"hooks": [{"command": "x"}]}]}}"#,
             ),
             (
                 ".github/hooks/any.json",

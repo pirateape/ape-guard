@@ -238,7 +238,7 @@ Layer 9 looks for files that make an AI coding assistant or VS Code do something
 | `AI-OTHER-SERVER` | Medium      | A Claude Code setting that sends requests to another server                                                       |
 | `AI-NOT-CHECKED`  | Low         | A settings file that can't be read, or is a link                                                                  |
 
-The hooks and settings are those of Claude Code, Cursor, Gemini CLI, GitHub Copilot and VS Code. Many are useful and harmless: ApeGuard tells you that something can run, not whether it is harmful. It never runs or quotes what it finds.
+The hooks and settings are those of Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and VS Code. Many are useful and harmless: ApeGuard tells you that something can run, not whether it is harmful. It never runs or quotes what it finds.
 
 ### Hidden findings
 
