@@ -8,6 +8,10 @@ All notable changes to ApeGuard are documented here.
 
 - TruffleHog (layer 1) stopped after 2 minutes, which is too short for folders with many gigabytes, such as build files. The limit is now 30 minutes
 
+### Security
+
+- The MCP `scan` tool refuses a website when any of its DNS addresses is private. It only looked at the first one. Websites with a name that starts with "fc" or "fd" are no longer refused
+
 ## [2.1.0] — 2026-12-27
 
 ### Removed

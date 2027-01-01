@@ -6,6 +6,7 @@ use crate::cache::ScanCache;
 use crate::find::*;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
+use std::net::IpAddr;
 use std::path::PathBuf;
 
 fn load_effective_config() -> anyhow::Result<crate::config::Config> {
@@ -119,11 +120,6 @@ fn validate_mcp_web_target(url: &str) -> anyhow::Result<()> {
         || host.ends_with(".localhost")
         || host.ends_with(".local")
         || host.ends_with(".internal")
-        || host == "::1"
-        || host == "0:0:0:0:0:0:0:1"
-        || host.starts_with("fe80:")
-        || host.starts_with("fc")
-        || host.starts_with("fd")
     {
         anyhow::bail!("refusing SSRF web target pointing to internal/loopback host: {host}");
     }
@@ -133,78 +129,65 @@ fn validate_mcp_web_target(url: &str) -> anyhow::Result<()> {
     // outright. Numeric-shaped hosts that DO parse as a valid IP (dotted quads)
     // fall through to the normal IP blocklist checks below.
     let looks_numeric = host.chars().all(|c| c.is_ascii_digit() || c == '.');
-    let parses_as_ip = host.parse::<std::net::IpAddr>().is_ok();
+    let parses_as_ip = host.parse::<IpAddr>().is_ok();
     if (looks_numeric && !parses_as_ip) || host.to_ascii_lowercase().contains("0x") {
         anyhow::bail!(
             "refusing web target with numeric IP encoding (possible SSRF bypass): {host}"
         );
     }
 
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        let is_blocked_v4 = |v4: std::net::Ipv4Addr| {
-            v4.is_loopback()
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return require_public_addresses(host, [ip]);
+    }
+
+    // A name that passes the checks above can still point to this network (F-006).
+    // DNS can change between this check and the request, so it isn't watertight,
+    // but it raises the bar.
+    use std::net::ToSocketAddrs;
+    match (host, 80).to_socket_addrs() {
+        Ok(addresses) => require_public_addresses(host, addresses.map(|a| a.ip())),
+        Err(_) => Ok(()), // Nuclei can't reach it either
+    }
+}
+
+/// Refuse a website when any of its addresses isn't public. One is enough, because
+/// the scanner can connect to each of them.
+fn require_public_addresses(
+    host: &str,
+    addresses: impl IntoIterator<Item = IpAddr>,
+) -> anyhow::Result<()> {
+    match addresses.into_iter().find(|ip| !is_public(*ip)) {
+        Some(ip) => {
+            anyhow::bail!("refusing SSRF web target: '{host}' has the non-public address {ip}")
+        }
+        None => Ok(()),
+    }
+}
+
+/// Whether an address is on the internet, not on this machine or its network
+fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [first, second, ..] = v4.octets();
+            let is_shared = first == 100 && (64..128).contains(&second); // 100.64.0.0/10
+            !(v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
                 || v4.is_broadcast()
                 || v4.is_unspecified()
-                || v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64
-        };
-        let is_blocked = match ip {
-            std::net::IpAddr::V4(v4) => is_blocked_v4(v4),
-            std::net::IpAddr::V6(v6) => {
-                // IPv4-mapped IPv6 (::ffff:127.0.0.1) connects via the IPv4
-                // stack — apply the IPv4 checks to the embedded address.
-                if let Some(mapped) = v6.to_ipv4_mapped() {
-                    is_blocked_v4(mapped)
-                } else {
-                    v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xfe00) == 0xfc00
-                }
-            }
-        };
-        if is_blocked {
-            anyhow::bail!("refusing SSRF web target pointing to non-public IP: {ip}");
+                || is_shared)
         }
-    }
-
-    // DNS-resolution check (F-006): a hostname that passes the string checks
-    // but resolves to a loopback/private IP must be refused. TOCTOU-prone
-    // (DNS can change between validation and request) — the robust fix is to
-    // pin the resolved IP in the HTTP client, but this raises the bar.
-    if host.parse::<std::net::IpAddr>().is_err() {
-        use std::net::ToSocketAddrs;
-        let addr_str = format!("{}:80", host);
-        if let Ok(mut addrs) = addr_str.to_socket_addrs() {
-            if let Some(sa) = addrs.next() {
-                let ip = sa.ip();
-                let blocked = match ip {
-                    std::net::IpAddr::V4(v4) => {
-                        v4.is_loopback()
-                            || v4.is_private()
-                            || v4.is_link_local()
-                            || v4.is_broadcast()
-                            || v4.is_unspecified()
-                    }
-                    std::net::IpAddr::V6(v6) => {
-                        v6.is_loopback()
-                            || v6.is_unspecified()
-                            || (v6.segments()[0] & 0xfe00) == 0xfc00
-                            || v6.to_ipv4_mapped().is_some_and(|v4| {
-                                v4.is_loopback() || v4.is_private() || v4.is_link_local()
-                            })
-                    }
-                };
-                if blocked {
-                    anyhow::bail!(
-                        "refusing SSRF web target: hostname '{}' resolves to non-public IP {}",
-                        host,
-                        ip
-                    );
-                }
+        // ::ffff:127.0.0.1 connects to the IPv4 address in it
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => is_public(IpAddr::V4(v4)),
+            None => {
+                !(v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00 // unique local
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80) // link-local
             }
-        }
+        },
     }
-
-    Ok(())
 }
 
 /// Run the MCP server — reads JSON-RPC requests from stdin and writes responses to stdout.
@@ -1142,5 +1125,36 @@ mod tests {
         assert!(validate_mcp_web_target("http://user@127.0.0.1/").is_err());
         // Legitimate public targets still allowed
         assert!(validate_mcp_web_target("https://example.com.").is_ok());
+    }
+
+    #[test]
+    fn a_website_is_refused_when_any_address_is_not_public() {
+        let check = |addresses: &[&str]| {
+            let addresses = addresses.iter().map(|a| a.parse::<IpAddr>().unwrap());
+            require_public_addresses("example.com", addresses).is_ok()
+        };
+        assert!(check(&["93.184.216.34", "2606:2800:21f::1"]));
+        for inside in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:192.168.1.1",
+        ] {
+            assert!(!check(&[inside]), "{inside}");
+            assert!(!check(&["93.184.216.34", inside]), "{inside} as second");
+        }
+    }
+
+    #[test]
+    fn web_target_checks_ipv6_ranges_only_for_addresses() {
+        assert!(validate_mcp_web_target("http://[fd00::1]/").is_err());
+        assert!(validate_mcp_web_target("http://[febf::1]/").is_err());
+        // Only look like the start of a private IPv6 address
+        assert!(validate_mcp_web_target("https://fda.example.com").is_ok());
+        assert!(validate_mcp_web_target("https://fc-club.example.com").is_ok());
     }
 }
