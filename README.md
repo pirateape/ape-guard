@@ -444,7 +444,7 @@ Most MCP clients start the server themselves, with a configuration like this:
 
 | Tool | Description |
 |------|-------------|
-| `scan` | Run a full security assessment (layers 1-13) with optional severity filter. Uses your filters and policies, like `apeguard scan` |
+| `scan` | Run a full security assessment (layers 1-14) with optional severity filter. Uses your filters and policies, like `apeguard scan` |
 | `findings` | Return findings from the last scan with severity filter and limit |
 | `scorecard` | Return the Zero Trust scorecard for the last scan |
 | `chains` | Return the attack-chain analysis for the last scan |
