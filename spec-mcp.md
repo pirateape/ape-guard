@@ -46,3 +46,4 @@ diagram), plus standard `initialize`, `ping`, `tools/list` and `tools/call`. Exp
 - `scan` returns `complete` and `scanners_not_run`; there is no Zero Trust score when a requested check
   didn't run.
 - Scan targets and website addresses are checked first (flags, `..`, missing folders, private networks).
+  A website is refused when any address that its name resolves to isn't public (`is_public`).
