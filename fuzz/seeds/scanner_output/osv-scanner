@@ -1,0 +1,1 @@
+{"results":[{"source":{"path":"package-lock.json","type":"lockfile"},"packages":[{"package":{"name":"chalk","version":"5.6.1","ecosystem":"npm"},"vulnerabilities":[{"id":"MAL-2025-46969"}]}]}],"apeguard_not_checked":["yarn.lock"]}

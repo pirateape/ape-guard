@@ -32,10 +32,10 @@ instead of a dozen siloed reports.
 
 ## What it already does (capabilities, inferred from code)
 
-- **13 scanning layers** orchestrated in parallel: secrets (Betterleaks or Gitleaks, TruffleHog), SAST
+- **14 scanning layers** orchestrated in parallel: secrets (Betterleaks or Gitleaks, TruffleHog), SAST
   (Semgrep), SCA (Trivy vuln/secret/misconfig), container (Trivy image), DAST (Nuclei),
   IaC (Checkov), SBOM (Syft), context drift (native Rust), MCP security, Terraform IaC,
-  AWS S3, TLS certificates, GitHub Actions (zizmor). Layers 1–4 run by default; the rest are opt-in (`--layers`).
+  AWS S3, TLS certificates, GitHub Actions (zizmor), malicious packages (OSV-Scanner). Layers 1–4 run by default; the rest are opt-in (`--layers`).
 - **Canonical finding model** (`find::CanonicalFinding`): scanner, rule_id, severity,
   confidence, location, CWE, CVSS, remediation, evidence, tags, ZT pillars, cross-refs,
   grade, reachability, risk score.

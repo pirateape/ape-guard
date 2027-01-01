@@ -1,6 +1,6 @@
 # ApeGuard — Agent Instructions
 
-One-command security scanner in Rust: runs up to 13 scanner layers, merges and scores the findings, and writes reports. More context: `architecture.md`.
+One-command security scanner in Rust: runs up to 14 scanner layers, merges and scores the findings, and writes reports. More context: `architecture.md`.
 
 ## Commands
 

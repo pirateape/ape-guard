@@ -47,7 +47,8 @@ A rejected secret (`CanonicalFinding::is_secret`) is always kept, here and in st
   `min_severity=None`.
 - The built-in exclusions compare whole folder names, and only below the scanned folder (`target`).
 - They never hide secrets (`CanonicalFinding::is_secret`), nor website and image findings, whose location
-  isn't a source file. `exclude_paths` is the user's own choice and applies to everything.
+  isn't a source file, nor malicious packages, which run when they are installed. `exclude_paths` is the user's
+  own choice and applies to everything.
 - An accepted finding has the same rule and is in the accepted file or folder. An entry without `file` never
   covers a secret, as it would also cover the ones that leak later. After its `expires` day an entry has no effect,
   and a warning says so.

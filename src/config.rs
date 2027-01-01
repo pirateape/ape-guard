@@ -188,6 +188,8 @@ pub struct ScannerBinaries {
     pub syft: Option<String>,
     #[serde(default)]
     pub zizmor: Option<String>,
+    #[serde(default)]
+    pub osv_scanner: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -265,6 +267,7 @@ impl Default for Config {
                 checkov: None,
                 syft: None,
                 zizmor: None,
+                osv_scanner: None,
             },
             cache: CacheConfig {
                 enabled: true,
@@ -578,6 +581,9 @@ fn merge(base: &mut Config, overlay: Config) {
     if overlay.binaries.zizmor.is_some() {
         base.binaries.zizmor = overlay.binaries.zizmor;
     }
+    if overlay.binaries.osv_scanner.is_some() {
+        base.binaries.osv_scanner = overlay.binaries.osv_scanner;
+    }
     // Deep-merge cache settings — only override fields that differ from default
     if overlay.cache.enabled != def_cache.enabled {
         base.cache.enabled = overlay.cache.enabled;
@@ -745,6 +751,7 @@ mod tests {
                 checkov: None,
                 syft: None,
                 zizmor: None,
+                osv_scanner: None,
             },
             ..Config::default()
         };
@@ -882,6 +889,7 @@ cache:
             checkov: None,
             syft: None,
             zizmor: None,
+            osv_scanner: None,
         };
         assert!(bins.gitleaks.is_none());
         assert!(bins.trufflehog.is_none());
