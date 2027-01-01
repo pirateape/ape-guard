@@ -56,7 +56,7 @@ Scan pipeline stage order (in `orchestrate::run_scan`):
 2. Run scanners in parallel; stream each result to `found_findings.jsonl` (enables `--resume`)
 3. `normalize::normalize_findings` — ZT pillar mapping, Gitleaks severity overrides, MITRE tags
 4. `dedup::cross_reference` — link findings at the same (file, line)
-5. `dedup::deduplicate` — drop exact (file, line, rule_id) dupes
+5. `dedup::deduplicate` — drop findings reported more than once
 6. `reachability::analyze_reachability` + `apply_reachability` — opt-in; mark reachable/unreachable
 7. `filter::apply_fp_filters` — 6-stage false-positive suppression
 8. `llm::enhance_remediations` — opt-in Ollama remediation
@@ -77,8 +77,7 @@ Scan pipeline stage order (in `orchestrate::run_scan`):
 - Every finding carries an ID of the form `AG-{SCANNER}-{DATE}-{NONCE8}-{SEQ}`
   (e.g. `AG-GL-20260531-a1b2c3d4-001`).
 - All scanner output is normalized into `CanonicalFinding` before any analysis.
-- Dedup key is `(file, line, rule_id)`; for findings with `line == None`, the same file and rule count
-  as a duplicate.
+- Two findings are duplicates only if file, line, rule_id, commit, package and version are all equal.
 - Cross-references group by `(file, line)` **regardless of rule_id**, so different rules at
   the same location still link.
 - The Zero Trust scorecard is computed before the severity filter, so it reflects the full
