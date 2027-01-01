@@ -4,6 +4,10 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Releases have a binary for Linux on ARM (`aarch64-unknown-linux-gnu`)
+
 ### Fixed
 
 - TruffleHog (layer 1) stopped after 2 minutes, which is too short for folders with many gigabytes, such as build files. The limit is now 30 minutes

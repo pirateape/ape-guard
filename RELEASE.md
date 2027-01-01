@@ -31,9 +31,9 @@ git push origin vx.y.z
 
 The release workflow triggers automatically on `v*` tags and:
 
-- Builds binaries for 4 platforms (linux x86_64, macOS x86_64, macOS arm64, windows x86_64)
+- Builds binaries for 5 platforms (linux x86_64, linux arm64, macOS x86_64, macOS arm64, windows x86_64)
 - Generates SHA256 checksums per binary
-- Signs the checksums and the Linux binary with GPG, if the `GPG_PRIVATE_KEY` secret is set
+- Signs the checksums and the Linux binaries with GPG, if the `GPG_PRIVATE_KEY` secret is set
 - Attests build provenance (SLSA Level 1+)
 - Creates a GitHub release with the version's section of `CHANGELOG.md` and the list of pull requests
 - Updates the Homebrew tap
