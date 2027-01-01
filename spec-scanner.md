@@ -18,7 +18,7 @@ tags: []
 `src/scanner/mod.rs` defines the `Scanner` async trait (`name`, `scanner_type`,
 `check_installed`, `version`, `scan_raw`, `parse_output`, `scan`, `install_hint`) plus
 shared helpers: `binary_exists`, `generate_finding_id` (AG-{SCANNER}-{DATE}-{NONCE8}-{SEQ}),
-`is_empty_output`, `files_below`, `new_finding`, `run_command_with_timeout`,
+`is_empty_output`, `files_below`, `links_below`, `new_finding`, `run_command_with_timeout`,
 `run_in_empty_folder`, `TempFolder`, and `reject_flag_like_arg` (argument-injection
 guard for scanner targets).
 
@@ -40,6 +40,9 @@ Rust logic:
 - `syft.rs` — Syft SBOM inventory (Layer 7)
 - `context_drift/` — ContextDriftScanner (Layer 8, native Rust; types/discover/parse/verify)
 - `mcp_security.rs` — McpScanner (Layer 9, native Rust; MCP configs in the scanned folder)
+- `ai_files.rs` — part of McpScanner: hooks, settings and instructions of AI assistants and VS Code. Reports what
+  can run or is approved in advance, without judging it. Settings that are a link are an `AI-NOT-CHECKED` finding,
+  because links aren't followed
 - `terraform.rs` — TerraformScanner (Layer 10, Checkov limited to Terraform)
 - `aws_s3.rs` — AwsS3Scanner (Layer 11, public buckets of the AWS account; not the scanned folder)
 - `tls.rs` — TlsScanner (Layer 12, expiry of certificate files in the scanned folder)
@@ -50,7 +53,7 @@ Rust logic:
 ## Boundary
 
 - **Allowed deps:** `find::{CanonicalFinding, ScannerType}`, `async-trait`, `tokio`,
-  `which`, `chrono`, `uuid`, `sha2`, `glob`, `thiserror`, `anyhow`, `reqwest`.
+  `which`, `chrono`, `uuid`, `serde_yaml_ng`, `sha2`, `glob`, `thiserror`, `anyhow`, `reqwest`.
 - **Forbidden reaches:** must not import `orchestrate`, `report`, `cli`, `main`. Scanners
   are leaf modules owned by the pipeline.
 

@@ -4,6 +4,10 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Layer 9 also checks the files that make an AI coding assistant or VS Code run code in the scanned folder: hooks, settings that hold a command, tasks that run when the folder is opened, actions that are approved in advance, and hidden characters in instructions. It covers Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and VS Code. **Expect more findings in layer 9 if you use these**. ApeGuard reports what can run, not whether it is harmful
+
 ### Changed
 
 - Layer 1 uses [Betterleaks](https://github.com/betterleaks/betterleaks) 2 or later when it is installed. It is the successor of Gitleaks, which only gets security fixes. **Findings can differ:** Betterleaks also reports passwords and database addresses, and it leaves out some secrets that have no ID near them, such as an Azure client secret on its own. Gitleaks is still used when it is the only one installed, when `binaries.gitleaks` is set, or when you use your own rules with `GITLEAKS_CONFIG`

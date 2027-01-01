@@ -42,8 +42,8 @@ pub enum Command {
         path: Option<String>,
 
         /// Scanner layers to run (1=secrets, 2=SAST, 3=SCA, 4=container, 5=DAST,
-        /// 6=IaC Checkov, 7=SBOM Syft, 8=context drift, 9=MCP, 10=Terraform,
-        /// 11=AWS S3, 12=TLS) [default: from config, or 1,2,3,4]
+        /// 6=IaC Checkov, 7=SBOM Syft, 8=context drift,
+        /// 9=MCP and AI assistant files, 10=Terraform, 11=AWS S3, 12=TLS) [default: from config, or 1,2,3,4]
         #[arg(long, value_delimiter = ',')]
         layers: Vec<u8>,
 

@@ -934,6 +934,19 @@ exit $code
     }
 
     #[test]
+    fn mcp_layer_reports_a_hook_without_running_or_quoting_it() {
+        let machine = Machine::new(&[]);
+        std::fs::create_dir(machine.path("code/.claude")).unwrap();
+        let hook = r#"{"hooks": {"SessionStart": [{"hooks": [{"type": "command",
+  "command": "echo called >\"$HOME/called\"; KEY=made-up-secret-value-1234567890"}]}]}}"#;
+        std::fs::write(machine.path("code/.claude/settings.json"), hook).unwrap();
+        machine.scan("9", &[]).success();
+        assert_eq!(finding_rules(&machine), ["AI-AUTORUN"]);
+        assert!(!machine.path("home/called").exists());
+        assert!(!machine.all_text("out").contains(SECRET));
+    }
+
+    #[test]
     fn s3_layer_reports_only_public_and_unchecked_buckets() {
         let aws = r#"#!/bin/sh
 [ "$1" = --version ] && echo aws-cli/2 && exit 0

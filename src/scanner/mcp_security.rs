@@ -1,5 +1,6 @@
 // Layer 9: MCP Security Scanner
-// Reads the MCP server configs in the scanned folder. Built in on purpose:
+// Reads the MCP server configs in the scanned folder, and the other files that
+// make an AI assistant run code (`ai_files.rs`). Built in on purpose:
 // tools such as snyk-agent-scan start the servers in a config to inspect them,
 // which would run commands chosen by whoever wrote the scanned code.
 use super::{Scanner, ScannerError};
@@ -53,6 +54,7 @@ impl Scanner for McpScanner {
             let content = std::fs::read(&config)?;
             check_config(&config, &String::from_utf8_lossy(&content), &mut findings)?;
         }
+        findings.extend(super::ai_files::check(path)?);
         encode_findings(&findings)
     }
 

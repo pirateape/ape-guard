@@ -17,11 +17,21 @@ fuzz_target!(|data: &[u8]| {
     let dir = DIR
         .get_or_init(|| {
             let dir = tempfile::tempdir().expect("a temporary folder");
-            std::fs::create_dir(dir.path().join(".cursor")).expect("a folder in it");
+            for name in [".claude", ".cursor", ".vscode"] {
+                std::fs::create_dir(dir.path().join(name)).expect("a folder in it");
+            }
             dir
         })
         .path();
-    for name in ["AGENTS.md", ".cursor/rules", ".mcp.json", "package.json"] {
+    for name in [
+        "AGENTS.md",
+        ".cursor/rules",
+        ".mcp.json",
+        "package.json",
+        ".claude/settings.json",
+        ".vscode/tasks.json",
+        "SKILL.md",
+    ] {
         std::fs::write(dir.join(name), data).expect("a file in the temporary folder");
     }
     ContextDriftScanner::new(dir).scan_drift();
