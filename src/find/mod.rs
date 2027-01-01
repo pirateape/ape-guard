@@ -214,6 +214,7 @@ pub enum ScannerType {
     TerraformIaC,   // Layer 10: Terraform IaC scanning
     AwsS3,          // Layer 11: AWS S3 bucket permission scanning
     TlsCertificate, // Layer 12: TLS certificate auditing
+    Zizmor,         // Layer 13: GitHub Actions workflows
     Custom(String),
 }
 
@@ -237,6 +238,7 @@ impl std::fmt::Display for ScannerType {
             ScannerType::TerraformIaC => write!(f, "TerraformIaC"),
             ScannerType::AwsS3 => write!(f, "AwsS3"),
             ScannerType::TlsCertificate => write!(f, "TlsCertificate"),
+            ScannerType::Zizmor => write!(f, "zizmor"),
             ScannerType::Custom(name) => write!(f, "{}", name),
         }
     }

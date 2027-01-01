@@ -33,7 +33,7 @@ use crate::scanner::{
     aws_s3::AwsS3Scanner, betterleaks::Betterleaks, checkov::Checkov, container::ContainerScanner,
     context_drift, dast::DastScanner, gitleaks::Gitleaks, mcp_security::McpScanner,
     semgrep::Semgrep, syft::Syft, terraform::TerraformScanner, tls::TlsScanner, trivy::Trivy,
-    trufflehog::Trufflehog, Scanner, ScannerResult,
+    trufflehog::Trufflehog, zizmor::Zizmor, Scanner, ScannerResult,
 };
 use crate::score;
 use crate::stride;
@@ -502,6 +502,12 @@ pub(crate) async fn run_scan(
                 // Layer 12: TLS Certificate Scanner
                 scanners.push(Box::new(TlsScanner));
             }
+            13 => {
+                // Layer 13: GitHub Actions workflows
+                scanners.push(Box::new(
+                    Zizmor::with_binary(cfg.binaries.zizmor.clone()).strict(cfg.strict),
+                ));
+            }
             _ => tracing::warn!("Unknown layer: {}", layer),
         }
     }
@@ -560,7 +566,7 @@ pub(crate) async fn run_scan(
     let mut scanners_used: Vec<String> = Vec::new();
     let mut scanners_not_run: Vec<find::ScannerNotRun> = Vec::new();
 
-    // Cap concurrent scanner processes: a full 12-layer scan with many
+    // Cap concurrent scanner processes: a full 13-layer scan with many
     // containers would otherwise spawn dozens of simultaneous scanner binaries.
     const MAX_CONCURRENT_SCANNERS: usize = 8;
     let scanner_semaphore =

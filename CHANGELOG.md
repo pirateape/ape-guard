@@ -7,6 +7,7 @@ All notable changes to ApeGuard are documented here.
 ### Added
 
 - Layer 9 also checks the files that make an AI coding assistant or VS Code run code in the scanned folder: hooks, settings that hold a command, tasks that run when the folder is opened, actions that are approved in advance, and hidden characters in instructions. It covers Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and VS Code. **Expect more findings in layer 9 if you use these**. ApeGuard reports what can run, not whether it is harmful
+- Layer 13 checks GitHub Actions workflows with [zizmor](https://docs.zizmor.sh), for example for untrusted text in a command, actions that aren't pinned and rights that are too wide. It works offline and is not on by default. zizmor is a separate install, and `binaries.zizmor` sets its path
 
 ### Changed
 

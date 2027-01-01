@@ -16,7 +16,7 @@ tags: []
 ## Responsibility
 
 `src/mcp.rs` implements the Model Context Protocol (MCP) server (`apeguard serve`) for AI
-agent integration. Exposes 5 tools: `scan` (full assessment, layers 1–12, optional severity
+agent integration. Exposes 5 tools: `scan` (full assessment, layers 1–13, optional severity
 filter), `findings` (last-scan findings with severity filter + limit), `scorecard` (ZT
 scorecard), `chains` (attack-chain analysis), `arch_analysis` (component risks + Mermaid
 diagram), plus standard `initialize`, `ping`, `tools/list` and `tools/call`. Exposes resources:

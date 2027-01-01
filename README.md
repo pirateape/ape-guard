@@ -20,7 +20,7 @@ apeguard scan
 
 ## Features
 
-- **12-layer scanning pipeline** — secrets, SAST, SCA, container, DAST, IaC, SBOM, context drift, MCP security, Terraform, AWS S3 and TLS. Layers 1–4 run by default; choose others with `--layers`
+- **13-layer scanning pipeline** — secrets, SAST, SCA, container, DAST, IaC, SBOM, context drift, MCP security, Terraform, AWS S3, TLS and GitHub Actions. Layers 1–4 run by default; choose others with `--layers`
 - **Unified Zero Trust Framework mapping** — Every finding maps to the 12-pillar [UZTF](https://github.com/pirateape/unified-zero-trust-framework) with maturity scoring (Baseline → Advanced → Adaptive). Builds on the CISA Zero Trust Maturity Model as a foundational stepping stone.
 - **Multi-audience reports** — Technical (engineers), Executive (leadership), Roadmap (EMs)
 - **Multi-format output** — Markdown, JSON, SARIF, HTML
@@ -68,6 +68,10 @@ pip install checkov
 # SBOM inventory (Layer 7 — optional)
 brew install syft
 # or: https://github.com/anchore/syft/releases
+
+# GitHub Actions workflows (Layer 13 — optional)
+brew install zizmor
+# or: pipx install zizmor
 ```
 
 ### From source (Rust)
@@ -169,7 +173,7 @@ apeguard report
 
 | Option            | Description                                                                              |
 | ----------------- | ---------------------------------------------------------------------------------------- |
-| `--layers`        | Scanner layers to run, `1`–`12` (default: `1,2,3,4`). See [Layer Model](#layer-model)    |
+| `--layers`        | Scanner layers to run, `1`–`13` (default: `1,2,3,4`). See [Layer Model](#layer-model)    |
 | `--web`           | Web target URL for DAST scanning. Needs `--layers 5`                                     |
 | `--container`     | Container image(s) to scan (repeatable)                                                  |
 | `--severity`      | Lowest severity to report: `all`, `info`, `low`, `medium`, `high`, `critical`            |
@@ -216,15 +220,16 @@ Layer  9  AI assistants  native                  MCP configs, hooks, settings an
 Layer 10  Terraform IaC  Checkov                 Terraform files only (layer 6 has all IaC)
 Layer 11  AWS S3         aws                     public buckets in your AWS account
 Layer 12  TLS certs      openssl                 expired certificate files in the folder
+Layer 13  CI workflows   zizmor                  GitHub Actions workflows and actions
 ```
 
-Layer 11 is the only one of layers 6–12 that doesn't look at the scanned folder. It uses your AWS credentials and only reads.
+Layer 11 is the only one of layers 6–13 that doesn't look at the scanned folder. It uses your AWS credentials and only reads.
 
 Layer 1 uses Betterleaks 2 or later, the successor of Gitleaks by the same author. Gitleaks still works: it is used when it is the only one installed, when `binaries.gitleaks` is set, or when `GITLEAKS_CONFIG` holds your own rules. Betterleaks could check with each service whether a secret works, but ApeGuard always switches that off, so no secret leaves your machine.
 
-Settings files for the scanners in the scanned code, such as `.gitleaks.toml`, `.semgrepignore` or `.trivyignore`, have no effect, so that the code can't hide its own problems. To use your own settings, set `BETTERLEAKS_CONFIG` or `GITLEAKS_CONFIG` to a file you trust. Comments that accept a single line, such as `gitleaks:allow` or `nosemgrep`, still work.
+Settings files for the scanners in the scanned code, such as `.gitleaks.toml`, `.semgrepignore` or `.trivyignore`, have no effect, so that the code can't hide its own problems. To use your own settings, set `BETTERLEAKS_CONFIG` or `GITLEAKS_CONFIG` to a file you trust (`ZIZMOR_CONFIG` for zizmor). Comments that accept a single line, such as `gitleaks:allow` or `nosemgrep`, still work.
 
-For code you don't trust, add `--strict`: it also reports what these comments exclude in Betterleaks, Gitleaks and Semgrep. It doesn't cover comments for the other scanners, such as `trufflehog:ignore`, `trivy:ignore` and `checkov:skip`.
+For code you don't trust, add `--strict`: it also reports what these comments exclude in Betterleaks, Gitleaks, Semgrep and zizmor. It doesn't cover comments for the other scanners, such as `trufflehog:ignore`, `trivy:ignore` and `checkov:skip`.
 
 ### AI assistant files
 
@@ -262,7 +267,8 @@ Target
   mcp_security ─┤
   terraform ────┤
   aws_s3 ───────┤
-  tls ──────────┘
+  tls ──────────┤
+  zizmor ───────┘
         │
         ▼
   Cross-reference ── links findings at the same file and line
@@ -381,6 +387,7 @@ binaries:
   trivy: null
   checkov: null
   syft: null
+  zizmor: null
 llm:
   enabled: false # Ollama remediation suggestions
   endpoint: http://localhost:11434
@@ -422,7 +429,7 @@ Most MCP clients start the server themselves, with a configuration like this:
 
 | Tool | Description |
 |------|-------------|
-| `scan` | Run a full security assessment (layers 1-12) with optional severity filter. Uses your filters and policies, like `apeguard scan` |
+| `scan` | Run a full security assessment (layers 1-13) with optional severity filter. Uses your filters and policies, like `apeguard scan` |
 | `findings` | Return findings from the last scan with severity filter and limit |
 | `scorecard` | Return the Zero Trust scorecard for the last scan |
 | `chains` | Return the attack-chain analysis for the last scan |
@@ -483,7 +490,8 @@ src/
 │   ├── ai_files.rs    # Layer 9: Other files of AI assistants
 │   ├── terraform.rs   # Layer 10: Terraform IaC
 │   ├── aws_s3.rs      # Layer 11: AWS S3 buckets
-│   └── tls.rs         # Layer 12: TLS certificates
+│   ├── tls.rs         # Layer 12: TLS certificates
+│   └── zizmor.rs      # Layer 13: GitHub Actions workflows
 ├── find/
 │   └── mod.rs         # Canonical finding, severity, scorecard, grade, risk types
 ├── normalize.rs       # ZT pillar mapping + MITRE ATT&CK
@@ -555,6 +563,7 @@ You may use, copy, modify, and redistribute this software in any project — inc
 | Nuclei     | MIT        | 5 — DAST                |
 | Checkov    | Apache 2.0 | 6 — IaC                 |
 | Syft       | Apache 2.0 | 7 — SBOM                |
+| zizmor     | MIT        | 13 — GitHub Actions     |
 
 ---
 
