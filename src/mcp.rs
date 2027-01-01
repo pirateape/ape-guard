@@ -341,7 +341,7 @@ fn handle_list_tools(id: &Value) -> Value {
                             "layers": {
                                 "type": "array",
                                 "items": { "type": "number" },
-                                "description": "Scanner layers (1=secrets, 2=SAST, 3=SCA fs, 4=container image, 5=DAST, 6=IaC Checkov, 7=SBOM Syft, 8=context drift, 9=MCP configs, 10=Terraform, 11=AWS S3 account, 12=TLS certificates)"
+                                "description": "Scanner layers (1=secrets, 2=SAST, 3=SCA fs, 4=container image, 5=DAST, 6=IaC Checkov, 7=SBOM Syft, 8=context drift, 9=MCP configs, 10=Terraform, 11=AWS S3 account, 12=TLS certificates, 13=GitHub Actions workflows)"
                             },
                             "container": {
                                 "type": "array",
@@ -570,8 +570,8 @@ async fn handle_scan_tool(args: &Value) -> anyhow::Result<Value> {
                 Some(url) => validate_mcp_web_target(url)?,
                 None => warnings.push("Layer 5 requested but no web target provided. Use arguments.web=\"https://example.com\".".to_string()),
             },
-            1..=12 => {}
-            _ => warnings.push(format!("Unknown layer: {}. Supported layers: 1-12.", layer)),
+            1..=13 => {}
+            _ => warnings.push(format!("Unknown layer: {}. Supported layers: 1-13.", layer)),
         }
     }
 

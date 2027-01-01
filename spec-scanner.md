@@ -1,7 +1,7 @@
 ---
 id: apeguard-scanner
 type: module-design
-title: scanner/ — Scanner trait + 14 scanner implementations
+title: scanner/ — Scanner trait + 15 scanner implementations
 status: draft
 parent: apeguard-architecture
 depends-on: [apeguard-find]
@@ -11,7 +11,7 @@ covers: []
 tags: []
 ---
 
-# scanner/ — Scanner trait + 14 scanner implementations
+# scanner/ — Scanner trait + 15 scanner implementations
 
 ## Responsibility
 
@@ -22,7 +22,7 @@ shared helpers: `binary_exists`, `generate_finding_id` (AG-{SCANNER}-{DATE}-{NON
 `run_in_empty_folder`, `TempFolder`, and `reject_flag_like_arg` (argument-injection
 guard for scanner targets).
 
-The directory holds 13 scanner implementations, each wrapping an external CLI or native
+The directory holds 14 scanner implementations, each wrapping an external CLI or native
 Rust logic:
 
 - `gitleaks.rs` — Gitleaks secrets (Layer 1)
@@ -39,6 +39,8 @@ Rust logic:
 - `terraform.rs` — TerraformScanner (Layer 10, Checkov limited to Terraform)
 - `aws_s3.rs` — AwsS3Scanner (Layer 11, public buckets of the AWS account; not the scanned folder)
 - `tls.rs` — TlsScanner (Layer 12, expiry of certificate files in the scanned folder)
+- `zizmor.rs` — zizmor for GitHub Actions workflows (Layer 13), always with `--offline`. Exit code 3 means that there
+  is nothing to check. A file that it can't read is a `ZIZMOR-UNREADABLE` finding
 
 `ScannerResult` is `Complete` / `NotInstalled` (with install hint) / `Error`.
 `ScannerError` covers NotFound, InvalidArgument, ExecutionFailed, ParseFailed, Timeout, Io.
@@ -71,8 +73,10 @@ Rust logic:
     history from the `.git` folder, or the files through a link with a random name that no entry matches.
   - Semgrep gets `--x-semgrepignore-filename` when there is a `.semgrepignore`. The option is internal to
     Semgrep (1.120 or later); without it the layer fails.
+  - zizmor gets `--no-config`, unless the user set `ZIZMOR_CONFIG`, and `--collect=all`, as it otherwise skips
+    what a `.gitignore` lists.
   - Comments in the code (`gitleaks:allow`, `nosemgrep`, `trivy:ignore`, `checkov:skip`) still work. With
-    `strict`, Gitleaks and Semgrep ignore theirs. Trivy has no option for that, and Checkov only leaves
+    `strict`, Gitleaks, Semgrep and zizmor ignore theirs. Trivy has no option for that, and Checkov only leaves
     the skipped checks out of its output.
 - Something that was found but couldn't be checked (a bucket, a certificate, a file) is a Low finding. If
   nothing could be checked, the scanner fails.

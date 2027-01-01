@@ -799,7 +799,7 @@ async fn print_version(binaries: &config::ScannerBinaries, quiet: bool) -> anyho
 
     // Check if each scanner is available
     let b = binaries;
-    let scanners: [(&str, &str, Option<&String>, &str); 7] = [
+    let scanners: [(&str, &str, Option<&String>, &str); 8] = [
         ("Gitleaks", "gitleaks", b.gitleaks.as_ref(), "version"),
         (
             "TruffleHog",
@@ -812,6 +812,7 @@ async fn print_version(binaries: &config::ScannerBinaries, quiet: bool) -> anyho
         ("Nuclei", "nuclei", None, "-version"),
         ("Checkov", "checkov", b.checkov.as_ref(), "--version"),
         ("Syft", "syft", b.syft.as_ref(), "--version"),
+        ("zizmor", "zizmor", b.zizmor.as_ref(), "--version"),
     ];
 
     for (name, default, custom, arg) in scanners {

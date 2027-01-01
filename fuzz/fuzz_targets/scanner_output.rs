@@ -18,7 +18,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let trivy = |mode| Box::new(Trivy::with_mode_and_binary(mode, None));
-    let scanner: Box<dyn Scanner> = match pick % 11 {
+    let scanner: Box<dyn Scanner> = match pick % 12 {
         0 => Box::new(scanner::gitleaks::Gitleaks::with_binary(None)),
         1 => Box::new(scanner::trufflehog::Trufflehog::with_binary(None)),
         2 => Box::new(scanner::semgrep::Semgrep::with_binary(None)),
@@ -29,7 +29,8 @@ fuzz_target!(|data: &[u8]| {
         7 => Box::new(scanner::dast::DastScanner::new("https://example.com")),
         8 => Box::new(scanner::checkov::Checkov::with_binary(None)),
         9 => Box::new(scanner::syft::Syft::with_binary(None)),
-        _ => Box::new(scanner::terraform::TerraformScanner::with_binary(None)),
+        10 => Box::new(scanner::terraform::TerraformScanner::with_binary(None)),
+        _ => Box::new(scanner::zizmor::Zizmor::with_binary(None)),
     };
     if let Ok(findings) = scanner.parse_output(output) {
         for finding in findings {

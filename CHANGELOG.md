@@ -4,6 +4,10 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Layer 13 checks GitHub Actions workflows with [zizmor](https://docs.zizmor.sh), for example for untrusted text in a command, actions that aren't pinned and rights that are too wide. It works offline and is not on by default. zizmor is a separate install, and `binaries.zizmor` sets its path
+
 ## [2.2.0] — 2027-01-01
 
 ### Added

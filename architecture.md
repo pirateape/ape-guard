@@ -52,7 +52,7 @@ config.rs ────────────────┘ (owned by config; 
 
 Scan pipeline stage order (in `orchestrate::run_scan`):
 
-1. Collect scanners by layer (layers 1–12; default `1,2,3,4`)
+1. Collect scanners by layer (layers 1–13; default `1,2,3,4`)
 2. Run scanners in parallel; stream each result to `found_findings.jsonl` (enables `--resume`)
 3. `normalize::normalize_findings` — ZT pillar mapping, Gitleaks severity overrides, MITRE tags
 4. `dedup::cross_reference` — link findings at the same (file, line)
