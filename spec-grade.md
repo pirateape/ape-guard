@@ -16,7 +16,8 @@ tags: []
 ## Responsibility
 
 `src/grade.rs` verifies scanner findings via an adversarial Ollama prompt ("prove this is
-a false positive"). `grade_findings` skips already-graded findings, pings Ollama
+a false positive"). `grade_findings` skips already-graded findings and secrets (their text is
+removed before this, so the model can't judge them), pings Ollama
 (`/api/tags`), rate-limits to 8 parallel calls (Semaphore), and assigns verdicts by original
 index. Returns the count of findings graded; gracefully degrades (returns 0) if Ollama is
 unavailable. Each finding gets `GradeVerdict`: Confirmed { confidence, reasoning },

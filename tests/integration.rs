@@ -581,6 +581,34 @@ echo "[]" >"$out"
     }
 
     #[test]
+    fn severity_does_not_weaken_fail_on() {
+        let semgrep = SEMGREP_WITH_COMMENT;
+        let machine = Machine::new(&[("semgrep", semgrep)]);
+        let gate = ["--strict", "--severity", "critical", "--fail-on"];
+        let scan = |fail_on, extra: &[&str]| {
+            let args = [&gate[..], &[fail_on], extra].concat();
+            machine.scan("2", &args)
+        };
+        scan("high", &[])
+            .code(1)
+            .stderr(predicate::str::contains("--severity leaves them out"));
+        assert_eq!(machine.report()["findings"], serde_json::json!([]));
+        scan("critical", &[]).success();
+
+        // A policy can still let a finding pass
+        let policies = machine.path("home/.apeguard/policies");
+        std::fs::create_dir_all(&policies).unwrap();
+        let allow = r#"package apeguard
+policy_actions contains entry if {
+    some f in input.findings
+    entry := {"finding_id": f.id, "action": "downgrade", "severity": "Low"}
+}
+"#;
+        std::fs::write(policies.join("p.rego"), allow).unwrap();
+        scan("high", &["--policy"]).success();
+    }
+
+    #[test]
     fn a_scanner_that_fails_silently_counts_as_not_run() {
         let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_NOTHING), ("semgrep", FAILS)]);
         // Part of the scan worked: no error unless the exit code is used as a gate
