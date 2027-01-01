@@ -27,8 +27,6 @@ pub(crate) mod llm;
 pub(crate) mod policy;
 pub(crate) mod policy_pack;
 
-use sha2::Digest;
-
 macro_rules! quiet_println {
     ($quiet:expr, $fmt:expr $(, $arg:expr)* $(,)?) => {
         if !$quiet {
@@ -289,7 +287,7 @@ async fn run_report(
         scan_id: scan_id.clone(),
         timestamp: chrono::Utc::now().to_rfc3339(),
         target: target.to_string(),
-        target_hash: format!("{:x}", sha2::Sha256::digest(target.as_bytes())),
+        target_hash: orchestrate::target_hash(target),
         duration_seconds: 0.0, // Unknown from cache
         total_findings: findings.len() as u32,
         findings_by_severity: by_sev,

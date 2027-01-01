@@ -108,6 +108,12 @@ pub(crate) struct ScanArgs<'a> {
     pub report_types: Vec<cli::ReportType>,
 }
 
+/// SHA-256 of the scanned target, in hexadecimal
+pub(crate) fn target_hash(target: &str) -> String {
+    let digest = sha2::Sha256::digest(target.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Filter findings by minimum severity threshold
 pub(crate) fn filter_by_severity(
     findings: Vec<find::CanonicalFinding>,
@@ -273,7 +279,7 @@ fn generate_summary_report(
         scan_id: scan_id.to_string(),
         timestamp: started_at.to_string(),
         target: target.to_string(),
-        target_hash: format!("{:x}", sha2::Sha256::digest(target.as_bytes())),
+        target_hash: target_hash(target),
         duration_seconds: duration_secs,
         total_findings: findings.len() as u32,
         findings_by_severity: by_severity.clone(),
@@ -973,6 +979,12 @@ mod tests {
             });
             writeln!(file, "{}", entry).expect("test: write finding line");
         }
+    }
+
+    #[test]
+    fn target_hash_is_sha256_in_hexadecimal() {
+        let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; // pragma: allowlist secret
+        assert_eq!(target_hash("abc"), expected);
     }
 
     #[test]

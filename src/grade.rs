@@ -26,9 +26,20 @@ pub async fn grade_findings(
     model: &str,
 ) -> anyhow::Result<u32> {
     // Check if Ollama is available
-    let client = reqwest::Client::builder()
+    let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
-        .build()?;
+        .build()
+    {
+        Ok(client) => client,
+        // For example, a small container without CA certificates
+        Err(e) => {
+            tracing::warn!(
+                "Skipping LLM grading, no HTTP client: {:#}",
+                anyhow::Error::from(e)
+            );
+            return Ok(0);
+        }
+    };
 
     let ping = client.head(format!("{}/api/tags", endpoint)).send().await;
 

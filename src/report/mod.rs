@@ -6,7 +6,7 @@
 // Also supports JSON and SARIF output formats.
 mod details;
 
-use crate::find::{CanonicalFinding, ScanSummary, ZeroTrustScorecard};
+use crate::find::{CanonicalFinding, ScanSummary, Severity, ZeroTrustScorecard};
 use serde_json::json;
 use std::path::Path;
 use tera::{Context, Tera};
@@ -148,6 +148,14 @@ pub fn generate_report(
         .collect();
 
     context.insert("findings", &enriched_findings);
+    let top_findings = &enriched_findings[..enriched_findings.len().min(10)];
+    context.insert("top_findings", top_findings);
+    let with_severity = |severity| -> Vec<_> {
+        let all = enriched_findings.iter();
+        all.filter(|f| *f.severity == severity).collect()
+    };
+    context.insert("critical_findings", &with_severity(Severity::Critical));
+    context.insert("high_findings", &with_severity(Severity::High));
 
     // Filter context-drift findings (CTX- prefix) for the drift summary section
     let drift_findings: Vec<_> = enriched_findings
@@ -162,7 +170,10 @@ pub fn generate_report(
     if let Some(sr) = stride_result {
         let stride_table = crate::stride::format_stride_table(sr);
         context.insert("stride_table", &stride_table);
-        context.insert("stride_coverage_score", &(sr.coverage_score * 100.0));
+        context.insert(
+            "stride_coverage_score",
+            &((sr.coverage_score * 100.0).round() as u32),
+        );
         context.insert("stride_covered", &sr.covered_categories);
         context.insert("stride_total_categories", &6usize);
         context.insert("stride_gap_count", &sr.gaps.len());
@@ -191,10 +202,9 @@ pub fn generate_report(
         context.insert("stride_table", &stride_table);
     }
 
-    context.insert(
-        "attack_chains",
-        &details::attack_chains(summary, markdown_line),
-    );
+    let attack_chains = details::attack_chains(summary, markdown_line);
+    context.insert("top_chains", &attack_chains[..attack_chains.len().min(5)]);
+    context.insert("attack_chains", &attack_chains);
     let policy = details::policy_results(policy_result, findings, markdown_line);
     context.insert("policy", &policy);
 
@@ -400,7 +410,7 @@ Agent context files (AGENTS.md, CLAUDE.md, .cursor/rules) contain **{{ drift_cou
 
 STRIDE is a threat classification taxonomy that helps identify gaps in security coverage across six categories.
 
-**Coverage Score: {{ stride_coverage_score | round }}%** ({{ stride_covered }}/{{ stride_total_categories }} categories covered, {{ stride_gap_count }} gap(s))
+**Coverage Score: {{ stride_coverage_score }}%** ({{ stride_covered }}/{{ stride_total_categories }} categories covered, {{ stride_gap_count }} gap(s))
 
 {{ stride_table }}
 
@@ -463,7 +473,7 @@ Your **Zero Trust maturity score** is **{{ zt_scorecard.overall_score }} / {{ zt
 
 ## Top Findings
 
-{% for finding in findings | slice(end=10) %}
+{% for finding in top_findings %}
 - **{{ finding.severity }}** — {{ finding.title }} ({{ finding.file }}{% if finding.line %}:{{ finding.line }}{% endif %}{% if finding.risk %}, risk {{ finding.risk }}/100{% endif %})
 {% endfor %}
 
@@ -471,7 +481,7 @@ Your **Zero Trust maturity score** is **{{ zt_scorecard.overall_score }} / {{ zt
 ## Top Attack Chains
 
 Findings that are more dangerous together. {{ attack_chains | length }} in total, with a risk from 0 to 10.
-{% for chain in attack_chains | slice(end=5) %}
+{% for chain in top_chains %}
 - **Risk {{ chain.risk }}** — {{ chain.description }}
 {%- endfor %}
 {% endif %}
@@ -484,7 +494,7 @@ Findings that are more dangerous together. {{ attack_chains | length }} in total
 {% if has_stride %}
 ## STRIDE Coverage
 
-**{{ stride_coverage_score | round }}%** of STRIDE categories covered ({{ stride_covered }}/{{ stride_total_categories }}).
+**{{ stride_coverage_score }}%** of STRIDE categories covered ({{ stride_covered }}/{{ stride_total_categories }}).
 
 | Category | Coverage |
 |----------|:--------:|
@@ -505,7 +515,7 @@ target: {{ target }}
 
 ## Immediate (Critical — 24-48h)
 
-{% for finding in findings | filter(attribute="severity", value="Critical") %}
+{% for finding in critical_findings %}
 - [ ] **{{ finding.title }}** — {{ finding.file }}{% if finding.line %}:{{ finding.line }}{% endif %}
   - **Scanner:** {{ finding.scanner }}
   - {% if finding.remediation %}{{ finding.remediation }}{% endif %}
@@ -515,7 +525,7 @@ target: {{ target }}
 
 ## Short-term (High — This Sprint)
 
-{% for finding in findings | filter(attribute="severity", value="High") %}
+{% for finding in high_findings %}
 - [ ] **{{ finding.title }}** — {{ finding.file }}{% if finding.line %}:{{ finding.line }}{% endif %}
   - {% if finding.remediation %}{{ finding.remediation }}{% endif %}
 {% else %}
@@ -889,7 +899,10 @@ pub fn generate_html_report(
     if let Some(sr) = stride_result {
         let has_stride = true;
         context.insert("has_stride", &has_stride);
-        context.insert("stride_coverage_score", &(sr.coverage_score * 100.0));
+        context.insert(
+            "stride_coverage_score",
+            &((sr.coverage_score * 100.0).round() as u32),
+        );
         context.insert("stride_covered", &sr.covered_categories);
         context.insert("stride_total_categories", &6usize);
         context.insert("stride_gap_count", &sr.gaps.len());
@@ -1092,7 +1105,7 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
 
   {% if has_stride %}
   <h2>STRIDE Threat Model Coverage</h2>
-  <p>Coverage Score: <strong>{{ stride_coverage_score | round }}%</strong> ({{ stride_covered }}/{{ stride_total_categories }} categories covered, {{ stride_gap_count }} gap(s))</p>
+  <p>Coverage Score: <strong>{{ stride_coverage_score }}%</strong> ({{ stride_covered }}/{{ stride_total_categories }} categories covered, {{ stride_gap_count }} gap(s))</p>
   <table>
     <thead><tr><th>Category</th><th>Findings</th><th>Coverage</th></tr></thead>
     <tbody>

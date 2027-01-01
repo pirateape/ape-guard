@@ -10,6 +10,7 @@ All notable changes to ApeGuard are documented here.
 
 ### Changed
 
+- The AI features (`--grade` and `llm`) use the CA certificates of the system. ApeGuard had its own copy before. Without any, they are skipped
 - Findings are sorted by severity, then by risk score. The executive report's "Top Findings" were the first ten in any order
 - Findings of one scanner no longer count as a "multi-scanner" attack chain
 - The HTML report's two charts were empty, because the page blocks the script that drew them. They no longer need a script, and the severity chart is also there without a score
