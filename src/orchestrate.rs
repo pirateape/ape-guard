@@ -707,7 +707,7 @@ pub(crate) async fn run_scan(
     // False-positive suppression filters
     let (mut final_findings, filter_stats) =
         filter::apply_fp_filters(final_findings, &cfg.filters, &target_path);
-    let findings_hidden = filter_stats.total_removed() as u32;
+    let mut findings_hidden = filter_stats.total_removed() as u32;
     if filter_stats.total_removed() > 0 {
         tracing::info!(
             "FP filter removed {} findings (path:{}, test:{}, cross:{}, grade:{}, conf:{}, sev:{})",
@@ -758,14 +758,21 @@ pub(crate) async fn run_scan(
                 rejected
             );
         }
+        findings_hidden += rejected as u32;
         final_findings = post_grade_findings;
     }
 
     // Zero Trust scorecard (computed before severity filter so it reflects full findings)
     let zt_scorecard = normalize::compute_zt_scorecard(&final_findings);
 
-    // Apply severity filter
+    // Apply severity filter. It only decides what the reports show, so --fail-on
+    // needs the findings from before it.
+    let all_findings = match fail_on {
+        cli::FailOnThreshold::Never => Vec::new(),
+        _ => final_findings.clone(),
+    };
     final_findings = filter_by_severity(final_findings, severity_filter);
+    let some_not_shown = all_findings.len() > final_findings.len();
 
     // Policy-as-Code evaluation
     let policy_config = policy::PolicyConfig {
@@ -778,7 +785,16 @@ pub(crate) async fn run_scan(
         policy::evaluate_policies(final_findings, &policy_config);
 
     // Check fail-on threshold
-    let fail_threshold_reached = check_fail_on(&final_findings, fail_on);
+    let mut fail_threshold_reached = check_fail_on(&final_findings, fail_on);
+    if !fail_threshold_reached && some_not_shown {
+        let (all_findings, _) = policy::evaluate_policies(all_findings, &policy_config);
+        fail_threshold_reached = check_fail_on(&all_findings, fail_on);
+        if fail_threshold_reached {
+            eprintln!(
+                "Findings at or above --fail-on are not in the report, because --severity leaves them out"
+            );
+        }
+    }
 
     // Attack chains
     let attack_chains = chain::build_attack_chains(&final_findings);
@@ -892,7 +908,7 @@ pub(crate) async fn run_scan(
     if findings_hidden > 0 {
         quiet_println!(
             args.quiet,
-            "  Hidden:  {} (in test or vendor code, or by your filters)",
+            "  Hidden:  {} (in test or vendor code, by your filters, or rejected by --grade)",
             findings_hidden
         );
     }

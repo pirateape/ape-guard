@@ -16,7 +16,8 @@ const PARALLEL_LLM_CALLS: usize = 8;
 
 /// Grade all findings using the adversarial grader.
 ///
-/// Skips findings that already have a grade (e.g. from resume).
+/// Skips findings that already have a grade (e.g. from resume), and secrets: their
+/// text is removed before this, so the model would have to guess.
 /// Gracefully degrades if Ollama is not running.
 ///
 /// Returns the number of findings successfully graded.
@@ -55,8 +56,7 @@ pub async fn grade_findings(
     // assignment order regardless of task completion order.
     let mut work: Vec<(usize, String, String, String)> = Vec::new();
     for (i, f) in findings.iter().enumerate() {
-        // Skip findings that already have a grade (e.g. from resume or previous run)
-        if f.grade.is_some() {
+        if f.grade.is_some() || f.is_secret() {
             continue;
         }
         work.push((
