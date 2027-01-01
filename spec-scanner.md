@@ -1,7 +1,7 @@
 ---
 id: apeguard-scanner
 type: module-design
-title: scanner/ — Scanner trait + 14 scanner implementations
+title: scanner/ — Scanner trait + 15 scanner implementations
 status: draft
 parent: apeguard-architecture
 depends-on: [apeguard-find]
@@ -11,7 +11,7 @@ covers: []
 tags: []
 ---
 
-# scanner/ — Scanner trait + 14 scanner implementations
+# scanner/ — Scanner trait + 15 scanner implementations
 
 ## Responsibility
 
@@ -22,10 +22,14 @@ shared helpers: `binary_exists`, `generate_finding_id` (AG-{SCANNER}-{DATE}-{NON
 `run_in_empty_folder`, `TempFolder`, and `reject_flag_like_arg` (argument-injection
 guard for scanner targets).
 
-The directory holds 13 scanner implementations, each wrapping an external CLI or native
+The directory holds 14 scanner implementations, each wrapping an external CLI or native
 Rust logic:
 
-- `gitleaks.rs` — Gitleaks secrets (Layer 1)
+- `betterleaks.rs` — Betterleaks 2 secrets (Layer 1), always with `--validate=false --analyze=false`, so that no secret
+  leaves the machine. Not with `--redact`, which also changes file names that contain a secret's text. Exit code 2 or a
+  report that isn't `complete` is a failure. Git storage outside the repository (`git clone --shared`, a submodule
+  on its own) is refused by Betterleaks, so the scanner fails there
+- `gitleaks.rs` — Gitleaks secrets (Layer 1), when Betterleaks isn't used: see `orchestrate::secrets_scanner`
 - `trufflehog.rs` — TruffleHog secrets (Layer 1); at most 30 minutes; with `--no-verification`, so that no secret leaves the machine
 - `semgrep.rs` — Semgrep SAST (Layer 2)
 - `trivy.rs` — Trivy in 3 modes: Vuln (SCA, Layer 3), Secret (Layer 3), Misconfig
@@ -66,13 +70,14 @@ Rust logic:
 - Settings files in the scanned code have no effect, because they could hide findings:
   - Trivy, Syft and Checkov start in an empty folder (`run_in_empty_folder`), as they read settings from the
     current one. Checkov also gets `--directory=<path>` as one argument, or it would search that folder.
+  - Betterleaks doesn't read settings from the scanned code.
   - Gitleaks gets its default rules with `--config`, unless the user set `GITLEAKS_CONFIG` or
     `GITLEAKS_CONFIG_TOML`. It can't be told to skip a `.gitleaksignore`, so when there is one, it reads the
     history from the `.git` folder, or the files through a link with a random name that no entry matches.
   - Semgrep gets `--x-semgrepignore-filename` when there is a `.semgrepignore`. The option is internal to
     Semgrep (1.120 or later); without it the layer fails.
   - Comments in the code (`gitleaks:allow`, `nosemgrep`, `trivy:ignore`, `checkov:skip`) still work. With
-    `strict`, Gitleaks and Semgrep ignore theirs. Trivy has no option for that, and Checkov only leaves
+    `strict`, Betterleaks, Gitleaks and Semgrep ignore theirs. Trivy has no option for that, and Checkov only leaves
     the skipped checks out of its output.
 - Something that was found but couldn't be checked (a bucket, a certificate, a file) is a Low finding. If
   nothing could be checked, the scanner fails.

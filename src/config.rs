@@ -132,6 +132,7 @@ impl Default for ContextDriftConfig {
 /// verified paths (or `--binaries`-style overrides) in shared/CI environments.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScannerBinaries {
+    pub betterleaks: Option<String>,
     pub gitleaks: Option<String>,
     pub trufflehog: Option<String>,
     pub semgrep: Option<String>,
@@ -207,6 +208,7 @@ impl Default for Config {
             severity: "all".to_string(),
             strict: false,
             binaries: ScannerBinaries {
+                betterleaks: None,
                 gitleaks: None,
                 trufflehog: None,
                 semgrep: None,
@@ -497,6 +499,9 @@ fn merge(base: &mut Config, overlay: Config) {
     }
     base.strict |= overlay.strict;
     // Scanner binary paths — overlay takes precedence when Some
+    if overlay.binaries.betterleaks.is_some() {
+        base.binaries.betterleaks = overlay.binaries.betterleaks;
+    }
     if overlay.binaries.gitleaks.is_some() {
         base.binaries.gitleaks = overlay.binaries.gitleaks;
     }
@@ -638,7 +643,7 @@ pub fn generate_init(path: Option<String>, _template: cli::InitTemplate) -> anyh
          \n\
          {yaml}\n\
          # Scanner layers:\n\
-         #   1 = Secrets (Gitleaks)\n\
+         #   1 = Secrets (Betterleaks or Gitleaks)\n\
          #   2 = SAST (Semgrep)\n\
          #   3 = SCA (Trivy vulns)\n\
          #   4 = Container (Trivy image)\n\
@@ -671,6 +676,7 @@ mod tests {
             layers: vec![1],
             severity: "high".into(),
             binaries: ScannerBinaries {
+                betterleaks: None,
                 gitleaks: Some("/usr/local/bin/gitleaks".into()),
                 trufflehog: None,
                 semgrep: None,
@@ -806,6 +812,7 @@ cache:
     #[test]
     fn test_scanner_binaries_defaults() {
         let bins = ScannerBinaries {
+            betterleaks: None,
             gitleaks: None,
             trufflehog: None,
             semgrep: None,

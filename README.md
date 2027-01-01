@@ -34,7 +34,7 @@ apeguard scan
 - **STRIDE coverage** — Shows which threat categories your findings cover (`--stride`)
 - **MCP server** — Model Context Protocol (MCP) server for AI agent integration
 - **100% local** — No SaaS, no telemetry, no data leaves your machine
-- **Zero-cost toolchain** — Gitleaks (MIT) + Semgrep CE (LGPL-2.1) + Trivy (Apache 2.0) + Nuclei (MIT)
+- **Zero-cost toolchain** — Betterleaks (MIT) + Semgrep CE (LGPL-2.1) + Trivy (Apache 2.0) + Nuclei (MIT)
 
 ---
 
@@ -46,8 +46,8 @@ Install at least one scanner tool. ApeGuard auto-detects them at runtime:
 
 ```bash
 # Secrets scanning (Layer 1)
-brew install gitleaks
-# or: https://github.com/gitleaks/gitleaks/releases
+brew install betterleaks
+# or: https://github.com/betterleaks/betterleaks/releases
 
 # SAST / static analysis (Layer 2)
 pip install semgrep
@@ -108,7 +108,7 @@ docker build -t apeguard .
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/target" apeguard scan
 ```
 
-The reports are written to `.apeguard/reports` in the current folder. The image has Gitleaks, Semgrep, Trivy and Nuclei. The other scanners are reported as not run.
+The reports are written to `.apeguard/reports` in the current folder. The image has Betterleaks, Semgrep, Trivy and Nuclei. The other scanners are reported as not run.
 
 ---
 
@@ -204,7 +204,7 @@ A report without a Zero Trust score says "Not scored" and lists the scanners tha
 ### Layer Model
 
 ```
-Layer  1  Secrets        Gitleaks + TruffleHog   regex/entropy secret detection
+Layer  1  Secrets        Betterleaks, TruffleHog regex/entropy secret detection
 Layer  2  SAST           Semgrep                 static analysis (40+ languages)
 Layer  3  SCA            Trivy                   filesystem dependency vulnerabilities
 Layer  4  Container      Trivy image             container image vulnerabilities
@@ -220,9 +220,11 @@ Layer 12  TLS certs      openssl                 expired certificate files in th
 
 Layer 11 is the only one of layers 6–12 that doesn't look at the scanned folder. It uses your AWS credentials and only reads.
 
-Settings files for the scanners in the scanned code, such as `.gitleaks.toml`, `.semgrepignore` or `.trivyignore`, have no effect, so that the code can't hide its own problems. To use your own Gitleaks settings, set `GITLEAKS_CONFIG` to a file you trust. Comments that accept a single line, such as `gitleaks:allow` or `nosemgrep`, still work.
+Layer 1 uses Betterleaks 2 or later, the successor of Gitleaks by the same author. Gitleaks still works: it is used when it is the only one installed, when `binaries.gitleaks` is set, or when `GITLEAKS_CONFIG` holds your own rules. Betterleaks could check with each service whether a secret works, but ApeGuard always switches that off, so no secret leaves your machine.
 
-For code you don't trust, add `--strict`: it also reports what these comments exclude in Gitleaks and Semgrep. It doesn't cover comments for the other scanners, such as `trufflehog:ignore`, `trivy:ignore` and `checkov:skip`.
+Settings files for the scanners in the scanned code, such as `.gitleaks.toml`, `.semgrepignore` or `.trivyignore`, have no effect, so that the code can't hide its own problems. To use your own settings, set `BETTERLEAKS_CONFIG` or `GITLEAKS_CONFIG` to a file you trust. Comments that accept a single line, such as `gitleaks:allow` or `nosemgrep`, still work.
+
+For code you don't trust, add `--strict`: it also reports what these comments exclude in Betterleaks, Gitleaks and Semgrep. It doesn't cover comments for the other scanners, such as `trufflehog:ignore`, `trivy:ignore` and `checkov:skip`.
 
 ### Hidden findings
 
@@ -232,7 +234,7 @@ Findings in test, vendor and build folders are left out of the reports, and the 
 
 ```
 Target
-  gitleaks ─────┐
+  betterleaks ──┐
   trufflehog ───┤
   semgrep ──────┤
   trivy ────────┤
@@ -356,7 +358,8 @@ report:
   types: [tech, exec, roadmap]
 output_dir: .apeguard/reports
 binaries:
-  gitleaks: null # custom path, null = auto-detect in PATH
+  betterleaks: null # custom path, null = auto-detect in PATH
+  gitleaks: null # a path here also picks Gitleaks instead of Betterleaks
   trufflehog: null
   semgrep: null
   trivy: null
@@ -450,7 +453,8 @@ src/
 ├── mcp.rs             # MCP server implementation
 ├── scanner/
 │   ├── mod.rs         # Scanner trait + shared timeout helper
-│   ├── gitleaks.rs    # Layer 1: Secrets scanning
+│   ├── betterleaks.rs # Layer 1: Secrets scanning
+│   ├── gitleaks.rs    # Layer 1: Secrets scanning, when Betterleaks is not used
 │   ├── trufflehog.rs  # Layer 1: Secrets scanning
 │   ├── semgrep.rs     # Layer 2: SAST
 │   ├── trivy.rs       # Layer 3: Filesystem SCA
@@ -499,11 +503,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # required for Gitleaks PR scanning
+          fetch-depth: 0 # needed to scan the git history for secrets
       - name: Install scanners
         run: |
           echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
-          /home/linuxbrew/.linuxbrew/bin/brew install gitleaks semgrep trivy
+          /home/linuxbrew/.linuxbrew/bin/brew install betterleaks semgrep trivy
       - name: Install ApeGuard
         run: cargo install --git https://github.com/pirateape/ape-guard
       - name: Run security scan
@@ -527,6 +531,7 @@ You may use, copy, modify, and redistribute this software in any project — inc
 
 | Tool       | License    | Layer                   |
 | ---------- | ---------- | ----------------------- |
+| Betterleaks | MIT       | 1 — Secrets             |
 | Gitleaks   | MIT        | 1 — Secrets             |
 | Semgrep CE | LGPL-2.1   | 2 — SAST                |
 | Trivy      | Apache 2.0 | 3 + 4 — SCA / Container |

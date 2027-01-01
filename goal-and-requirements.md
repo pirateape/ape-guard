@@ -32,7 +32,7 @@ instead of a dozen siloed reports.
 
 ## What it already does (capabilities, inferred from code)
 
-- **12 scanning layers** orchestrated in parallel: secrets (Gitleaks, TruffleHog), SAST
+- **12 scanning layers** orchestrated in parallel: secrets (Betterleaks or Gitleaks, TruffleHog), SAST
   (Semgrep), SCA (Trivy vuln/secret/misconfig), container (Trivy image), DAST (Nuclei),
   IaC (Checkov), SBOM (Syft), context drift (native Rust), MCP security, Terraform IaC,
   AWS S3, TLS certificates. Layers 1–4 run by default; the rest are opt-in (`--layers`).

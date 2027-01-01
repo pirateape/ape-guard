@@ -402,6 +402,7 @@ pub enum ScannerError {
 }
 
 pub mod aws_s3;
+pub mod betterleaks;
 pub mod checkov;
 pub mod container;
 pub mod context_drift;

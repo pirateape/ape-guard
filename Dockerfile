@@ -37,21 +37,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Gitleaks (Layer 1) with checksum verification from upstream checksums file
+# Install Betterleaks (Layer 1) with checksum verification from upstream checksums file
 ARG TARGETARCH
-ARG GITLEAKS_VERSION=8.24.2
+ARG BETTERLEAKS_VERSION=2.0.3
 RUN ARCH=${TARGETARCH:-amd64} && \
     case "$ARCH" in \
-      amd64) GL_ARCH="x64" ;; \
-      arm64) GL_ARCH="arm64" ;; \
+      amd64) BL_ARCH="x64" ;; \
+      arm64) BL_ARCH="arm64" ;; \
       *) echo "Unsupported arch: $ARCH"; exit 1 ;; \
     esac && \
-    TARBALL="gitleaks_${GITLEAKS_VERSION}_linux_${GL_ARCH}.tar.gz" && \
-    curl -sSfLO "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${TARBALL}" && \
-    curl -sSfLO "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_checksums.txt" && \
-    grep " ${TARBALL}\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c - && \
-    tar xz -f "${TARBALL}" -C /usr/local/bin gitleaks && \
-    rm -f "${TARBALL}" "gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+    TARBALL="betterleaks_${BETTERLEAKS_VERSION}_linux_${BL_ARCH}.tar.gz" && \
+    curl -sSfLO "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/${TARBALL}" && \
+    curl -sSfLO "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/checksums.txt" && \
+    grep " ${TARBALL}\$" "checksums.txt" | sha256sum -c - && \
+    tar xz -f "${TARBALL}" -C /usr/local/bin betterleaks && \
+    rm -f "${TARBALL}" "checksums.txt"
 
 # Install Trivy (Layer 3 + 4) with checksum verification from upstream checksums file
 ARG TARGETARCH

@@ -799,7 +799,13 @@ async fn print_version(binaries: &config::ScannerBinaries, quiet: bool) -> anyho
 
     // Check if each scanner is available
     let b = binaries;
-    let scanners: [(&str, &str, Option<&String>, &str); 7] = [
+    let scanners: [(&str, &str, Option<&String>, &str); 8] = [
+        (
+            "Betterleaks",
+            "betterleaks",
+            b.betterleaks.as_ref(),
+            "version",
+        ),
         ("Gitleaks", "gitleaks", b.gitleaks.as_ref(), "version"),
         (
             "TruffleHog",

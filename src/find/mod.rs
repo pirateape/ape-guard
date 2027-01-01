@@ -45,7 +45,10 @@ impl CanonicalFinding {
         const CREDENTIAL_CWES: [&str; 3] = ["CWE-259", "CWE-321", "CWE-798"];
         matches!(
             self.scanner,
-            ScannerType::Gitleaks | ScannerType::Trufflehog | ScannerType::TrivySecret
+            ScannerType::Betterleaks
+                | ScannerType::Gitleaks
+                | ScannerType::Trufflehog
+                | ScannerType::TrivySecret
         ) || self.cwe.as_deref().is_some_and(|cwe| {
             CREDENTIAL_CWES
                 .iter()
@@ -75,14 +78,17 @@ impl CanonicalFinding {
             self.location.snippet = None;
             self.evidence = None;
         }
-        if self.scanner == ScannerType::Gitleaks {
+        if matches!(
+            self.scanner,
+            ScannerType::Betterleaks | ScannerType::Gitleaks
+        ) {
             self.remediation = Some(SECRET_REMEDIATION.to_string());
         }
         self
     }
 }
 
-/// How to fix a secret found by Gitleaks
+/// How to fix a secret found by Betterleaks or Gitleaks
 pub const SECRET_REMEDIATION: &str = "Rotate the credential where it was issued, then remove it \
      from the code. It stays in the git history, so removing it alone is not enough.";
 
@@ -97,12 +103,12 @@ pub struct ScannerNotRun {
 
 /// Whether a requested check was done by no scanner at all.
 ///
-/// Gitleaks and TruffleHog both look for secrets, so one is enough. So were Nuclei
+/// Betterleaks or Gitleaks and TruffleHog look for secrets, so one is enough. So were Nuclei
 /// and ZAP in saved scans of versions before 2.1.0. Every other scanner has its own check.
 pub fn has_unchecked_area(completed: &[String], not_run: &[ScannerNotRun]) -> bool {
     fn area(scanner: &str) -> &str {
         match scanner {
-            "gitleaks" | "trufflehog" => "secrets",
+            "betterleaks" | "gitleaks" | "trufflehog" => "secrets",
             "nuclei-dast" | "zap" => "web",
             other => other,
         }
@@ -191,6 +197,7 @@ pub struct UnifiedRiskScore {
 /// Identifies which scanner produced a finding.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ScannerType {
+    Betterleaks,
     Gitleaks,
     Trufflehog,
     Semgrep,
@@ -213,6 +220,7 @@ pub enum ScannerType {
 impl std::fmt::Display for ScannerType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            ScannerType::Betterleaks => write!(f, "Betterleaks"),
             ScannerType::Gitleaks => write!(f, "Gitleaks"),
             ScannerType::Trufflehog => write!(f, "TruffleHog"),
             ScannerType::Semgrep => write!(f, "Semgrep"),
@@ -429,6 +437,21 @@ pub struct FindingsBySeverity {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn betterleaks_findings_are_about_secrets() {
+        let finding: CanonicalFinding = serde_json::from_value(serde_json::json!({
+            "id": "1", "scanner": "Betterleaks", "rule_id": "r", "severity": "High",
+            "confidence": "Firm", "title": "", "description": "", "tags": [],
+            "location": {"file": "a", "snippet": "the secret"}, "evidence": "the secret",
+            "zt_pillars": [], "cross_refs": []
+        }))
+        .unwrap();
+        assert!(finding.is_secret());
+        let kept = finding.without_secret_text();
+        assert_eq!((kept.location.snippet, kept.evidence), (None, None));
+        assert!(kept.remediation.unwrap().contains("Rotate"));
+    }
+
     use super::*;
 
     #[test]
@@ -583,6 +606,10 @@ mod tests {
         assert!(!has_unchecked_area(
             &ran(&["trufflehog"]),
             &[not_run("gitleaks")]
+        ));
+        assert!(!has_unchecked_area(
+            &ran(&["trufflehog"]),
+            &[not_run("betterleaks")]
         ));
         // Another check doesn't make up for it
         assert!(has_unchecked_area(

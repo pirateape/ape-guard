@@ -30,10 +30,10 @@ use crate::policy;
 use crate::reachability;
 use crate::report;
 use crate::scanner::{
-    aws_s3::AwsS3Scanner, checkov::Checkov, container::ContainerScanner, context_drift,
-    dast::DastScanner, gitleaks::Gitleaks, mcp_security::McpScanner, semgrep::Semgrep, syft::Syft,
-    terraform::TerraformScanner, tls::TlsScanner, trivy::Trivy, trufflehog::Trufflehog, Scanner,
-    ScannerResult,
+    aws_s3::AwsS3Scanner, betterleaks::Betterleaks, checkov::Checkov, container::ContainerScanner,
+    context_drift, dast::DastScanner, gitleaks::Gitleaks, mcp_security::McpScanner,
+    semgrep::Semgrep, syft::Syft, terraform::TerraformScanner, tls::TlsScanner, trivy::Trivy,
+    trufflehog::Trufflehog, Scanner, ScannerResult,
 };
 use crate::score;
 use crate::stride;
@@ -434,9 +434,7 @@ pub(crate) async fn run_scan(
     for layer in layers {
         match layer {
             1 => {
-                scanners.push(Box::new(
-                    Gitleaks::with_binary(cfg.binaries.gitleaks.clone()).strict(cfg.strict),
-                ));
+                scanners.push(secrets_scanner(cfg));
                 scanners.push(Box::new(Trufflehog::with_binary(
                     cfg.binaries.trufflehog.clone(),
                 )));
@@ -937,6 +935,25 @@ pub(crate) async fn run_scan(
         fail_threshold_reached,
         cache,
     })
+}
+
+/// Betterleaks replaces Gitleaks, which only gets security fixes. Gitleaks stays
+/// in use where it was set up on purpose, or where it is the only one installed.
+fn secrets_scanner(cfg: &config::Config) -> Box<dyn Scanner> {
+    let has_gitleaks_rules = ["GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+    let installed = crate::scanner::binary_exists;
+    let binaries = &cfg.binaries;
+    let keep_gitleaks = binaries.betterleaks.is_none()
+        && (binaries.gitleaks.is_some()
+            || has_gitleaks_rules
+            || (installed("gitleaks") && !installed("betterleaks")));
+    if keep_gitleaks {
+        Box::new(Gitleaks::with_binary(binaries.gitleaks.clone()).strict(cfg.strict))
+    } else {
+        Box::new(Betterleaks::with_binary(binaries.betterleaks.clone()).strict(cfg.strict))
+    }
 }
 
 #[cfg(test)]

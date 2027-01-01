@@ -4,6 +4,12 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Layer 1 uses [Betterleaks](https://github.com/betterleaks/betterleaks) 2 or later when it is installed. It is the successor of Gitleaks, which only gets security fixes. **Findings can differ:** Betterleaks also reports passwords and database addresses, and it leaves out some secrets that have no ID near them, such as an Azure client secret on its own. Gitleaks is still used when it is the only one installed, when `binaries.gitleaks` is set, or when you use your own rules with `GITLEAKS_CONFIG`
+- Findings of Betterleaks have `Betterleaks` as their scanner. **Policies that look for `Gitleaks` need both names**
+- The Docker image has Betterleaks instead of Gitleaks
+
 ## [2.2.0] — 2027-01-01
 
 ### Added

@@ -262,8 +262,11 @@ fn keyword_match(text: &str, keyword: &str) -> bool {
 /// Normalize a batch of findings: enrich with ZT mappings, cross-reference, tag
 pub fn normalize_findings(findings: &mut [CanonicalFinding]) {
     for finding in findings.iter_mut() {
-        // Apply Gitleaks severity overrides based on rule ID
-        if finding.scanner == ScannerType::Gitleaks {
+        // Betterleaks and Gitleaks don't give a severity, so it depends on the rule
+        if matches!(
+            finding.scanner,
+            ScannerType::Betterleaks | ScannerType::Gitleaks
+        ) {
             let rule_lower = finding.rule_id.to_lowercase();
             let mut matched = false;
             for (rule_pattern, severity) in GITLEAKS_SEVERITY_MAP {
@@ -283,6 +286,13 @@ pub fn normalize_findings(findings: &mut [CanonicalFinding]) {
                 } else {
                     finding.severity = Severity::Medium;
                 }
+            }
+            // Such as `password = "changeme"`
+            if finding.scanner == ScannerType::Betterleaks
+                && finding.confidence == crate::find::Confidence::Tentative
+                && finding.severity > Severity::Medium
+            {
+                finding.severity = Severity::Medium;
             }
         }
 
@@ -573,6 +583,30 @@ mod tests {
         )];
         normalize_findings(&mut findings);
         assert!(findings[0].zt_pillars.contains(&"identity".to_string()));
+    }
+
+    #[test]
+    fn a_secret_that_betterleaks_doubts_is_at_most_medium() {
+        let severity = |rule: &str, confidence| {
+            let mut finding = make_finding("1", rule, "Secret");
+            finding.scanner = ScannerType::Betterleaks;
+            finding.confidence = confidence;
+            let mut findings = vec![finding];
+            normalize_findings(&mut findings);
+            findings[0].severity
+        };
+        assert_eq!(
+            severity("aws-access-token", Confidence::Certain),
+            Severity::Critical
+        );
+        assert_eq!(
+            severity("generic-credential-uri", Confidence::Firm),
+            Severity::High
+        );
+        assert_eq!(
+            severity("generic-password", Confidence::Tentative),
+            Severity::Medium
+        );
     }
 
     #[test]
