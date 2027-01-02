@@ -34,8 +34,9 @@ use crate::report;
 use crate::scanner::{
     aws_s3::AwsS3Scanner, betterleaks::Betterleaks, checkov::Checkov, container::ContainerScanner,
     context_drift, dast::DastScanner, gitleaks::Gitleaks, mcp_security::McpScanner,
-    osv::OsvScanner, semgrep::Semgrep, syft::Syft, terraform::TerraformScanner, tls::TlsScanner,
-    trivy::Trivy, trufflehog::Trufflehog, zizmor::Zizmor, Scanner, ScannerResult,
+    osv::OsvScanner, own_checks::OwnChecks, semgrep::Semgrep, syft::Syft,
+    terraform::TerraformScanner, tls::TlsScanner, trivy::Trivy, trufflehog::Trufflehog,
+    zizmor::Zizmor, Scanner, ScannerResult,
 };
 use crate::score;
 use crate::stride;
@@ -423,6 +424,12 @@ pub(crate) async fn run_scan(
         anyhow::bail!("--baseline has no effect without --fail-on or --ci");
     }
     let baseline = args.baseline.map(Baseline::read).transpose()?;
+    // Before anything runs, because it is an error if one of them doesn't work
+    let own_checks = if cfg.own_checks.is_empty() {
+        None
+    } else {
+        Some(OwnChecks::read(&cfg.own_checks)?)
+    };
     let output_path = PathBuf::from(output_dir);
     std::fs::create_dir_all(&output_path).ok();
 
@@ -438,6 +445,7 @@ pub(crate) async fn run_scan(
         "containers": containers,
         "strict": cfg.strict,
         "denied_licenses": cfg.licenses.denied,
+        "own_checks": own_checks.as_ref().map(OwnChecks::digest),
     });
     let resume = resume
         && {
@@ -564,6 +572,10 @@ pub(crate) async fn run_scan(
             }
             _ => tracing::warn!("Unknown layer: {}", layer),
         }
+    }
+
+    if let Some(own_checks) = own_checks {
+        scanners.push(Box::new(own_checks));
     }
 
     // Warn if --web provided but layer 5 not selected

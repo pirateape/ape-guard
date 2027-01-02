@@ -51,6 +51,9 @@ Rust logic:
   and commands in `.claude`. Patterns for things such as downloaded code that is run. One finding per rule and file,
   at the first match, without quoting it. What can't be read (archives, large files, links to other places) is an
   `AI-NOT-CHECKED` finding. All findings have the tag `ai-skill`, so the filter doesn't hide them because of their folder
+- `own_checks.rs` — OwnChecks: the user's own regular expressions, next to the layers. No layer number: it runs when
+  the user names a file with checks, never with a file from the scanned folder by itself. All examples are tried first,
+  and a wrong one stops the scan. `digest` keeps `--resume` from using results of other checks
 - `terraform.rs` — TerraformScanner (Layer 10, Checkov limited to Terraform)
 - `aws_s3.rs` — AwsS3Scanner (Layer 11, public buckets of the AWS account; not the scanned folder)
 - `tls.rs` — TlsScanner (Layer 12, expiry of certificate files in the scanned folder)

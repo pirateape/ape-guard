@@ -6,6 +6,7 @@ All notable changes to ApeGuard are documented here.
 
 ### Added
 
+- `--own-checks <file>` and `own_checks` in the config file run your own checks: regular expressions for the files you choose, each with examples. ApeGuard tries the examples before each scan, and stops if a check doesn't do what they say
 - Layer 7 reports packages with an AGPL, GPL, SSPL, BUSL or CC-BY-NC license, and says how many packages have no known license. `licenses.denied` in the config file sets your own list. **Expect more findings if you use layer 7**
 - Layer 7 also writes `sbom.cdx.json`, a list of all packages in the CycloneDX format, which many other tools can read
 - `apeguard ai-tools` lists the MCP servers and skills that are set up in your home folder for Claude, Codex, Cursor, Gemini CLI, GitHub Copilot, Kiro, OpenCode, VS Code, Windsurf and Zed, and checks them and the settings like layer 9. It starts nothing and shows no keys. It also reports Codex settings that turn off the sandbox or the questions

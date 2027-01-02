@@ -48,6 +48,10 @@ pub struct Config {
     #[serde(default)]
     pub licenses: LicenseConfig,
 
+    /// Files with the user's own checks
+    #[serde(default)]
+    pub own_checks: Vec<PathBuf>,
+
     /// Reachability analysis configuration (Phase 1.4)
     #[serde(default)]
     pub reachability: ReachabilityConfig,
@@ -323,6 +327,7 @@ impl Default for Config {
             context_drift: ContextDriftConfig::default(),
             filters: FilterConfig::default(),
             licenses: LicenseConfig::default(),
+            own_checks: vec![],
             reachability: ReachabilityConfig::default(),
             stride: StrideConfig::default(),
             policy: crate::policy::PolicyConfig::default(),
@@ -331,7 +336,7 @@ impl Default for Config {
     }
 }
 
-/// Read a config file. A relative `policy_dir` in it starts at the file's folder.
+/// Read a config file. A relative `policy_dir` or `own_checks` in it starts at the file's folder.
 fn read_file(path: &Path) -> anyhow::Result<Config> {
     let contents = std::fs::read_to_string(path)
         .with_context(|| format!("can't read the config file '{}'", path.display()))?;
@@ -344,8 +349,13 @@ fn read_file(path: &Path) -> anyhow::Result<Config> {
     }
     let raw: serde_yaml_ng::Value = serde_yaml_ng::from_str(&contents)?;
     let names_policy_dir = raw.get("policy").and_then(|p| p.get("policy_dir"));
-    if let (Some(_), Some(folder)) = (names_policy_dir, std::path::absolute(path)?.parent()) {
-        cfg.policy.policy_dir = folder.join(&cfg.policy.policy_dir);
+    if let Some(folder) = std::path::absolute(path)?.parent() {
+        if names_policy_dir.is_some() {
+            cfg.policy.policy_dir = folder.join(&cfg.policy.policy_dir);
+        }
+        for file in &mut cfg.own_checks {
+            *file = folder.join(&file);
+        }
     }
     Ok(cfg)
 }
@@ -454,8 +464,10 @@ pub fn load(args: &cli::Args) -> anyhow::Result<Config> {
             format,
             reports,
             context_drift,
+            own_checks,
             ..
         } => {
+            cfg.own_checks.extend(own_checks.iter().cloned());
             if !layers.is_empty() {
                 cfg.layers = layers.clone();
             }
@@ -693,6 +705,9 @@ fn merge(base: &mut Config, overlay: Config) {
     }
     if !overlay.filters.accepted.is_empty() {
         base.filters.accepted = overlay.filters.accepted;
+    }
+    if !overlay.own_checks.is_empty() {
+        base.own_checks = overlay.own_checks;
     }
     if overlay.licenses != LicenseConfig::default() {
         base.licenses = overlay.licenses;
