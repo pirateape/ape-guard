@@ -1742,6 +1742,24 @@ policy_actions contains entry if {
     }
 
     #[test]
+    fn the_new_findings_include_those_that_severity_leaves_out() {
+        let machine = Machine::new(&[
+            ("gitleaks", &gitleaks_finds("config.py")),
+            ("semgrep", SEMGREP_WITH_COMMENT),
+        ]);
+        let report = r#"{"summary":{"target":"code"},"findings":[]}"#;
+        std::fs::write(machine.path("base.json"), report).unwrap();
+        let mut args = vec!["--strict", "--severity", "critical", "--fail-on", "high"];
+        args.extend(["--baseline", "base.json"]);
+        machine
+            .scan("1,2", &args)
+            .code(1)
+            .stderr(predicate::str::contains("2 new since the baseline"))
+            .stderr(predicate::str::contains("--severity leaves them out"));
+        assert_eq!(found(&machine), 1);
+    }
+
+    #[test]
     fn a_baseline_that_cannot_be_used_is_an_error() {
         let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_NOTHING)]);
         std::fs::write(machine.path("base.json"), "{}").unwrap();

@@ -858,14 +858,15 @@ pub(crate) async fn run_scan(
     // Check fail-on threshold
     let baseline = baseline.as_ref();
     let mut fails = failing(&final_findings, fail_on, baseline, &target_path);
-    let all_findings = if fails.is_empty() && some_not_shown {
+    let all_findings = if some_not_shown {
         policy::evaluate_policies(all_findings, &policy_config).0
     } else {
         Vec::new()
     };
-    if fails.is_empty() {
+    if some_not_shown {
+        let shown = fails.len();
         fails = failing(&all_findings, fail_on, baseline, &target_path);
-        if !fails.is_empty() {
+        if fails.len() > shown {
             eprintln!(
                 "Findings at or above --fail-on are not in the report, because --severity leaves them out"
             );

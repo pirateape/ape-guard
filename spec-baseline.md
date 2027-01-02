@@ -20,7 +20,7 @@ findings it doesn't have (`new_findings`), so that `--fail-on` can ignore the kn
 
 ## Boundary
 
-- **Allowed deps:** `find::{CanonicalFinding, Severity}`, `serde`, `serde_json`, `anyhow`, `std`.
+- **Allowed deps:** `find::{path_below, CanonicalFinding, Severity}`, `serde`, `serde_json`, `anyhow`, `std`.
 - **Forbidden reaches:** must not import `orchestrate`, `scanner`, `report`, `config`, `cli`, `main`.
 
 ## Invariants

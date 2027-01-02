@@ -15,7 +15,7 @@
 
 use crate::config::{AcceptedFinding, FilterConfig};
 use crate::find::{
-    CanonicalFinding, Confidence, GradeVerdict, ScannerType, Severity, AI_SKILL_TAG,
+    path_below, CanonicalFinding, Confidence, GradeVerdict, ScannerType, Severity, AI_SKILL_TAG,
 };
 use std::path::Path;
 
@@ -98,9 +98,6 @@ pub fn apply_fp_filters(
     config: &FilterConfig,
     target: &Path,
 ) -> (Vec<CanonicalFinding>, FilterStats) {
-    let full_target = target
-        .canonicalize()
-        .unwrap_or_else(|_| target.to_path_buf());
     let total_before = findings.len();
     let mut stats = FilterStats {
         total_before,
@@ -122,10 +119,7 @@ pub fn apply_fp_filters(
     findings.retain(|f| {
         // Folders above the scanned one say nothing about the code in it
         let file = &f.location.file;
-        let below = file
-            .strip_prefix(target)
-            .or_else(|_| file.strip_prefix(&full_target))
-            .unwrap_or(file);
+        let below = path_below(file, target);
         let is_code = is_about_source_code(f);
 
         // Stage 1: Path-based exclusions
@@ -349,6 +343,18 @@ mod tests {
     }
 
     // --- Test stage 1: path exclusion ---
+
+    #[test]
+    fn the_folder_above_says_nothing_also_when_it_is_written_with_a_dot() {
+        let cfg = FilterConfig::default();
+        let finding = make_finding("1", Severity::High, "tests/app/a.py", vec![], None);
+        for target in ["tests/app", "./tests/app", "./tests/app/"] {
+            let (keep, _) = apply_fp_filters(vec![finding.clone()], &cfg, Path::new(target));
+            assert_eq!(keep.len(), 1, "{target}");
+        }
+        let (keep, _) = apply_fp_filters(vec![finding], &cfg, Path::new("./tests/.."));
+        assert_eq!(keep.len(), 0);
+    }
 
     #[test]
     fn test_excludes_vendor_paths() {

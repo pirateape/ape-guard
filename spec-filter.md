@@ -43,7 +43,7 @@ A rejected secret (`CanonicalFinding::is_secret`) is always kept, here and in st
 
 ## Boundary
 
-- **Allowed deps:** `config::{FilterConfig, AcceptedFinding}`, `chrono`, `find::{CanonicalFinding, Confidence,
+- **Allowed deps:** `config::{FilterConfig, AcceptedFinding}`, `chrono`, `find::{path_below, CanonicalFinding, Confidence,
   GradeVerdict, ScannerType, Severity}`, `std::path::Path`.
 - **Forbidden reaches:** must not import `orchestrate`, `scanner`, `report`, `cli`, `main`.
 
@@ -52,7 +52,7 @@ A rejected secret (`CanonicalFinding::is_secret`) is always kept, here and in st
 - All filters opt-in; by default `exclude_test_files=true`, `exclude_vendor=true`,
   `exclude_examples=false`, `require_cross_scanner_for_low=false`, `min_confidence=0`,
   `min_severity=None`.
-- The built-in exclusions compare whole folder names, and only below the scanned folder (`target`).
+- The built-in exclusions compare whole folder names, and only below the scanned folder (`find::path_below`).
 - They never hide secrets (`CanonicalFinding::is_secret`), nor website and image findings, whose location
   isn't a source file, nor malicious packages, which run when they are installed. `exclude_paths` is the user's
   own choice and applies to everything.

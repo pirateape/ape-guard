@@ -18,6 +18,8 @@ All notable changes to ApeGuard are documented here.
 ### Fixed
 
 - A container without `HOME` set used `.apeguard.yaml` from the scanned folder as your own settings, because the scanned folder was also the home folder
+- When the folder to scan was given with a dot, such as `./tests/app`, the folders above it counted as part of the code. Findings could be left out as test code, and `filters.accepted` and `--baseline` didn't know their files. **Expect more findings if you scan that way**
+- With `--severity`, the list of findings that are new since the `--baseline` left out the ones that `--severity` hides
 
 ## [2.3.0] — 2027-01-02
 
