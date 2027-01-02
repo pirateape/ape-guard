@@ -1,6 +1,6 @@
 [package]
 name = "apeguard"
-version = "2.3.0"
+version = "2.4.0"
 edition = "2021"
 description = "One-command security posture assessment — layered scans, zero trust mapping, 3-audience reports"
 authors = ["APE-Brain"]
@@ -48,6 +48,7 @@ glob = "0.3"
 thiserror = "2"
 anyhow = "1"
 regorus = "0.15"
+toml = "1.2.3"
 
 [dev-dependencies]
 tempfile = "3"

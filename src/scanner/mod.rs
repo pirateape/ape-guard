@@ -418,7 +418,7 @@ pub enum ScannerError {
     Io(#[from] std::io::Error),
 }
 
-mod ai_files;
+pub(crate) mod ai_files;
 pub mod aws_s3;
 pub mod betterleaks;
 pub mod checkov;
@@ -426,9 +426,12 @@ pub mod container;
 pub mod context_drift;
 pub mod dast;
 pub mod gitleaks;
+pub mod licenses;
 pub mod mcp_security;
 pub mod osv;
+pub mod own_checks;
 pub mod semgrep;
+mod skill_files;
 pub mod syft;
 pub mod terraform;
 pub mod tls;

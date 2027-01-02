@@ -45,6 +45,7 @@ orchestrate.rs ─┼─ scanner/  (17 scanner impls + Scanner trait; each impor
           ├─ stride.rs   ─────────────────────────── imports find
           ├─ policy.rs   ─────────────────────────── imports find + policy_pack (built-in rules)
           ├─ reachability.rs ─────────────────────── imports find
+          ├─ ai_tools.rs ─────────────────────────── imports find + scanner (ai-tools command)
           ├─ baseline.rs ─────────────────────────── imports find
           └─ filter.rs   ─┐                         imports find + config::FilterConfig
                           │
@@ -53,7 +54,7 @@ config.rs ────────────────┘ (owned by config; 
 
 Scan pipeline stage order (in `orchestrate::run_scan`):
 
-1. Collect scanners by layer (layers 1–14; default `1,2,3,4`)
+1. Collect scanners by layer (layers 1–14; default `1,2,3,4`), and the user's own checks
 2. Run scanners in parallel; stream each result to `found_findings.jsonl` (enables `--resume`)
 3. `normalize::normalize_findings` — ZT pillar mapping, Gitleaks severity overrides, MITRE tags
 4. `dedup::cross_reference` — link findings at the same (file, line)

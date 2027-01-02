@@ -37,12 +37,23 @@ Rust logic:
 - `container.rs` — ContainerScanner for container images (Layer 4), with the same `binaries.trivy` as layer 3
 - `dast.rs` — DastScanner via Nuclei (Layer 5); at most 30 minutes; a line of output that can't be read is a failure
 - `checkov.rs` — Checkov IaC misconfiguration (Layer 6)
-- `syft.rs` — Syft SBOM inventory (Layer 7)
+- `syft.rs` — Syft SBOM inventory (Layer 7). Also writes `sbom.cdx.json` in the output folder, with the name of the
+  scanned folder instead of its full path. The file is removed when Syft fails or another scan starts
+- `licenses.rs` — part of Syft: compares SPDX expressions with `licenses.denied`. With `OR` every choice has to be
+  denied, with `AND` one is enough. Text that isn't an expression is compared as a whole. A license with an exception
+  (`WITH`) only matches a pattern that has `WITH` too. Packages without a license are counted in `LICENSE-UNKNOWN`
 - `context_drift/` — ContextDriftScanner (Layer 8, native Rust; types/discover/parse/verify)
 - `mcp_security.rs` — McpScanner (Layer 9, native Rust; MCP configs in the scanned folder)
 - `ai_files.rs` — part of McpScanner: hooks, settings and instructions of AI assistants and VS Code. Reports what
   can run or is approved in advance, without judging it. Settings that are a link are an `AI-NOT-CHECKED` finding,
   because links aren't followed
+- `skill_files.rs` — part of `ai_files.rs`: all files in the folder of a `SKILL.md`, also in `node_modules`, and agents
+  and commands in `.claude`. Patterns for things such as downloaded code that is run. One finding per rule and file,
+  at the first match, without quoting it. What can't be read (archives, large files, links to other places) is an
+  `AI-NOT-CHECKED` finding. All findings have the tag `ai-skill`, so the filter doesn't hide them because of their folder
+- `own_checks.rs` — OwnChecks: the user's own regular expressions, next to the layers. No layer number: it runs when
+  the user names a file with checks, never with a file from the scanned folder by itself. All examples are tried first,
+  and a wrong one stops the scan. `digest` keeps `--resume` from using results of other checks
 - `terraform.rs` — TerraformScanner (Layer 10, Checkov limited to Terraform)
 - `aws_s3.rs` — AwsS3Scanner (Layer 11, public buckets of the AWS account; not the scanned folder)
 - `tls.rs` — TlsScanner (Layer 12, expiry of certificate files in the scanned folder)

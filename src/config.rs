@@ -44,6 +44,14 @@ pub struct Config {
     #[serde(default)]
     pub filters: FilterConfig,
 
+    /// Licenses that packages must not have (layer 7)
+    #[serde(default)]
+    pub licenses: LicenseConfig,
+
+    /// Files with the user's own checks
+    #[serde(default)]
+    pub own_checks: Vec<PathBuf>,
+
     /// Reachability analysis configuration (Phase 1.4)
     #[serde(default)]
     pub reachability: ReachabilityConfig,
@@ -144,6 +152,35 @@ impl Default for FilterConfig {
             min_confidence: 0,                    // Keep all confidence levels by default
             min_severity: None,                   // No severity floor by default
             accepted: vec![],
+        }
+    }
+}
+
+/// Licenses of packages (layer 7). An unknown field is an error, because a typo in
+/// `denied` would use the built-in list instead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LicenseConfig {
+    /// Licenses to report, in any case. `*` stands for any text.
+    pub denied: Vec<String>,
+}
+
+impl Default for LicenseConfig {
+    /// Licenses that put conditions on your own code, or that forbid some uses
+    fn default() -> Self {
+        let denied = [
+            "AGPL-*",
+            "AGPLv*",
+            "GPL-*",
+            "GPLv*",
+            "GNU General Public License*",
+            "GNU Affero General Public License*",
+            "SSPL-*",
+            "BUSL-*",
+            "CC-BY-NC-*",
+        ];
+        Self {
+            denied: denied.map(String::from).to_vec(),
         }
     }
 }
@@ -289,6 +326,8 @@ impl Default for Config {
             llm: LlmConfig::default(),
             context_drift: ContextDriftConfig::default(),
             filters: FilterConfig::default(),
+            licenses: LicenseConfig::default(),
+            own_checks: vec![],
             reachability: ReachabilityConfig::default(),
             stride: StrideConfig::default(),
             policy: crate::policy::PolicyConfig::default(),
@@ -297,7 +336,7 @@ impl Default for Config {
     }
 }
 
-/// Read a config file. A relative `policy_dir` in it starts at the file's folder.
+/// Read a config file. A relative `policy_dir` or `own_checks` in it starts at the file's folder.
 fn read_file(path: &Path) -> anyhow::Result<Config> {
     let contents = std::fs::read_to_string(path)
         .with_context(|| format!("can't read the config file '{}'", path.display()))?;
@@ -310,20 +349,30 @@ fn read_file(path: &Path) -> anyhow::Result<Config> {
     }
     let raw: serde_yaml_ng::Value = serde_yaml_ng::from_str(&contents)?;
     let names_policy_dir = raw.get("policy").and_then(|p| p.get("policy_dir"));
-    if let (Some(_), Some(folder)) = (names_policy_dir, std::path::absolute(path)?.parent()) {
-        cfg.policy.policy_dir = folder.join(&cfg.policy.policy_dir);
+    if let Some(folder) = std::path::absolute(path)?.parent() {
+        if names_policy_dir.is_some() {
+            cfg.policy.policy_dir = folder.join(&cfg.policy.policy_dir);
+        }
+        for file in &mut cfg.own_checks {
+            *file = folder.join(&file);
+        }
     }
     Ok(cfg)
+}
+
+/// The user's home folder
+pub fn home() -> Option<PathBuf> {
+    std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Load configuration by merging: defaults → file → env → CLI args
 pub fn load(args: &cli::Args) -> anyhow::Result<Config> {
     let mut cfg = Config::default();
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .ok()
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from);
+    let home = home();
 
     // 1. Load from config file if specified
     if let Some(config_path) = &args.config {
@@ -415,8 +464,10 @@ pub fn load(args: &cli::Args) -> anyhow::Result<Config> {
             format,
             reports,
             context_drift,
+            own_checks,
             ..
         } => {
+            cfg.own_checks.extend(own_checks.iter().cloned());
             if !layers.is_empty() {
                 cfg.layers = layers.clone();
             }
@@ -654,6 +705,12 @@ fn merge(base: &mut Config, overlay: Config) {
     }
     if !overlay.filters.accepted.is_empty() {
         base.filters.accepted = overlay.filters.accepted;
+    }
+    if !overlay.own_checks.is_empty() {
+        base.own_checks = overlay.own_checks;
+    }
+    if overlay.licenses != LicenseConfig::default() {
+        base.licenses = overlay.licenses;
     }
     // Deep-merge reachability
     if overlay.reachability.enabled != def_reachability.enabled {

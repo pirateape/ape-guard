@@ -1,6 +1,7 @@
 // Part of layer 9: files that make an AI coding assistant or an editor run code
 // Reports what can run or is approved in advance. It doesn't judge whether a
 // command is harmful, and never quotes one: a command can hold an API key.
+use super::mcp_security::CONFIG_NAMES;
 use super::{files_below, links_below, new_finding, ScannerError};
 use crate::find::{CanonicalFinding, ScannerType, Severity};
 use serde_json::Value;
@@ -47,7 +48,9 @@ fn kind_of(file: &Path) -> Option<Kind> {
     let name = parts.next()?;
     let parent = parts.next().unwrap_or_default();
     let above = parts.next().unwrap_or_default();
-    let in_folder = |folder: &str| path.split('/').rev().skip(1).any(|part| part == folder);
+    let mut folders: Vec<&str> = path.split('/').collect();
+    folders.pop();
+    let in_folder = |folder: &str| folders.contains(&folder);
     Some(match (above, parent, name) {
         (_, ".claude", "settings.json" | "settings.local.json") => Kind::Claude,
         (_, ".gemini", "settings.json") => Kind::Gemini,
@@ -55,6 +58,14 @@ fn kind_of(file: &Path) -> Option<Kind> {
         | (".github", "copilot", "settings.json" | "settings.local.json") => Kind::Hooks,
         (".github", "hooks", _) if name.ends_with(".json") => Kind::Hooks,
         (_, ".vscode", "settings.json") => Kind::VsCodeSettings,
+        // The user's own settings, also of editors that are based on VS Code
+        (_, _, "settings.json")
+            if folders
+                .windows(2)
+                .any(|pair| matches!(pair, ["code" | "cursor", "user"])) =>
+        {
+            Kind::VsCodeSettings
+        }
         (_, ".vscode", "tasks.json") => Kind::VsCodeTasks,
         _ if name.ends_with(".code-workspace") => Kind::VsCodeWorkspace,
         (_, _, "skill.md") => Kind::Skill,
@@ -71,8 +82,66 @@ fn kind_of(file: &Path) -> Option<Kind> {
     })
 }
 
+/// Whether a file is a skill, agent or command
+pub(super) fn is_skill(file: &Path) -> bool {
+    kind_of(file) == Some(Kind::Skill)
+}
+
+/// Whether `check` looks at a file with this name
+pub(crate) fn is_known(file: &Path) -> bool {
+    kind_of(file).is_some()
+}
+
+/// Findings for the settings of Codex, which only the user's own folder has
+pub(crate) fn check_codex(
+    file: &Path,
+    content: &str,
+    settings: &Value,
+    findings: &mut Vec<CanonicalFinding>,
+) {
+    let mut report = Report {
+        file,
+        content,
+        findings,
+    };
+    let profiles = settings["profiles"].as_object().into_iter().flatten();
+    let profiles: Vec<&Value> = profiles.map(|(_, profile)| profile).collect();
+    for (key, value, severity, what) in [
+        (
+            "sandbox_mode",
+            "danger-full-access",
+            Severity::High,
+            "Commands run without the sandbox",
+        ),
+        (
+            "approval_policy",
+            "never",
+            Severity::Medium,
+            "Codex never asks for approval",
+        ),
+    ] {
+        if settings[key] != value && profiles.iter().all(|profile| profile[key] != value) {
+            continue;
+        }
+        let is_set = |line: &str| {
+            !line.trim_start().starts_with('#') && line.contains(key) && line.contains(value)
+        };
+        let mut lines: Vec<Option<u32>> = (1..)
+            .zip(content.lines())
+            .filter(|(_, line)| is_set(line))
+            .map(|(number, _)| Some(number))
+            .collect();
+        if lines.is_empty() {
+            lines.push(None);
+        }
+        for line in lines {
+            report.no_approval(severity, line, what);
+        }
+    }
+}
+
 /// Findings for the settings and instructions of AI assistants below `root`
-pub(super) fn check(root: &Path) -> Result<Vec<CanonicalFinding>, ScannerError> {
+pub(crate) fn check(root: &Path) -> Result<Vec<CanonicalFinding>, ScannerError> {
     let mut findings = Vec::new();
     for file in files_below(root, &|file| kind_of(file).is_some())? {
         let Some(kind) = kind_of(&file) else { continue };
@@ -93,11 +162,14 @@ pub(super) fn check(root: &Path) -> Result<Vec<CanonicalFinding>, ScannerError> 
 
     // Links aren't followed, but an assistant or editor does follow them
     let links = links_below(root, &|link| {
-        let is_folder = link
+        let has_settings = link
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| SETTINGS_FOLDERS.contains(&n.to_lowercase().as_str()));
-        is_folder || !matches!(kind_of(link), None | Some(Kind::Skill | Kind::Instructions))
+            .map(str::to_lowercase)
+            .is_some_and(|n| {
+                SETTINGS_FOLDERS.contains(&n.as_str()) || CONFIG_NAMES.contains(&n.as_str())
+            });
+        has_settings || !matches!(kind_of(link), None | Some(Kind::Skill | Kind::Instructions))
     })?;
     for link in links {
         let mut report = Report {
@@ -107,18 +179,19 @@ pub(super) fn check(root: &Path) -> Result<Vec<CanonicalFinding>, ScannerError> 
         };
         report.not_checked("This is a link, and ApeGuard doesn't follow links");
     }
+    super::skill_files::check(root, &mut findings)?;
     Ok(findings)
 }
 
 /// Adds the findings of one file
-struct Report<'a> {
-    file: &'a Path,
-    content: &'a str,
-    findings: &'a mut Vec<CanonicalFinding>,
+pub(crate) struct Report<'a> {
+    pub(crate) file: &'a Path,
+    pub(crate) content: &'a str,
+    pub(crate) findings: &'a mut Vec<CanonicalFinding>,
 }
 
 impl Report<'_> {
-    fn add(
+    pub(super) fn add(
         &mut self,
         rule: &str,
         severity: Severity,
@@ -143,7 +216,7 @@ impl Report<'_> {
         self.findings.push(finding);
     }
 
-    fn not_checked(&mut self, why: &str) {
+    pub(crate) fn not_checked(&mut self, why: &str) {
         self.add(
             "AI-NOT-CHECKED",
             Severity::Low,
@@ -191,7 +264,7 @@ impl Report<'_> {
     }
 
     /// Characters that a person doesn't see, but the AI model reads
-    fn check_hidden_text(&mut self) {
+    pub(super) fn check_hidden_text(&mut self) {
         for (i, line) in self.content.lines().enumerate() {
             if has_hidden_text(line) {
                 self.add(
@@ -416,7 +489,7 @@ fn front_matter(content: &str) -> Option<&str> {
 }
 
 /// JSON without the comments and trailing commas that VS Code allows
-fn without_comments(text: &str) -> String {
+pub(crate) fn without_comments(text: &str) -> String {
     let mut json = String::with_capacity(text.len());
     let mut chars = text.trim_start_matches('\u{FEFF}').chars().peekable();
     // Where a comma was written, while only space came after it
@@ -507,6 +580,47 @@ mod tests {
         hooks.sort();
         let expected = [2, 4, 5].map(|line| ("AI-AUTORUN".to_string(), Some(line)));
         assert_eq!(hooks, expected);
+    }
+
+    #[test]
+    fn codex_settings_are_reported_at_their_own_lines() {
+        let content = "approval_policy = \"on-request\"\n\
+                       # approval_policy = \"never\"\n\
+                       [profiles.a]\n\
+                       approval_policy = \"never\"\n\
+                       sandbox_mode = \"danger-full-access\"\n\
+                       [profiles.b]\n\
+                       sandbox_mode='danger-full-access'\n";
+        let settings: Value = toml::from_str(content).unwrap();
+        let mut findings = Vec::new();
+        check_codex(Path::new("config.toml"), content, &settings, &mut findings);
+        let mut lines: Vec<_> = findings.iter().map(|f| f.location.line).collect();
+        lines.sort();
+        assert_eq!(lines, [Some(4), Some(5), Some(7)]);
+
+        // Written in another way, it is still found
+        let content = "profiles.a.\"sandbox_\\u006dode\" = \"danger-full-access\"";
+        let settings: Value = toml::from_str(content).unwrap();
+        findings.clear();
+        check_codex(Path::new("config.toml"), content, &settings, &mut findings);
+        assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn only_the_settings_folder_of_an_editor_has_user_settings() {
+        for file in [
+            "/home/a/.config/Code/User/settings.json",
+            "/home/a/.config/Code/User/profiles/1/settings.json",
+            "Library/Application Support/Cursor/User/settings.json",
+        ] {
+            assert!(
+                kind_of(Path::new(file)) == Some(Kind::VsCodeSettings),
+                "{file}"
+            );
+        }
+        for file in ["code/app/user/settings.json", "user/code/settings.json"] {
+            assert!(kind_of(Path::new(file)).is_none(), "{file}");
+        }
     }
 
     #[test]
@@ -679,6 +793,7 @@ mod tests {
         symlink("x.json", root.join("other/.claude/settings.json")).unwrap();
         symlink("other", root.join(".vscode")).unwrap();
         symlink("AGENTS.md", root.join("CLAUDE.md")).unwrap();
+        symlink("x.json", root.join("other/.mcp.json")).unwrap();
         let findings = check(root).unwrap();
         let files: Vec<_> = findings
             .iter()
@@ -691,7 +806,8 @@ mod tests {
                     .unwrap()
             })
             .collect();
-        assert_eq!(files, [".vscode", "other/.claude/settings.json"]);
+        let expected = [".vscode", "other/.claude/settings.json", "other/.mcp.json"];
+        assert_eq!(files, expected);
         assert!(findings.iter().all(|f| f.rule_id == "AI-NOT-CHECKED"));
     }
 

@@ -27,7 +27,7 @@ This is the crate's dependency root: it imports nothing from the rest of apeguar
 
 ## Boundary
 
-- **Allowed deps:** `serde`, `std::path::PathBuf` only.
+- **Allowed deps:** `serde`, `std::path::{Path, PathBuf}` only.
 - **Forbidden reaches:** must not import any other apeguard module (cli, scanner,
   orchestrate, report, etc.). Kept dependency-free so every other module can depend on it.
 
@@ -45,6 +45,7 @@ This is the crate's dependency root: it imports nothing from the rest of apeguar
 - `ScannerNotRun` — a requested scanner that didn't complete, with the reason. `has_unchecked_area` tells
   whether a requested check was done by no scanner; `ScanSummary.zt_scorecard` is then `None`.
 - `CanonicalFinding::without_secret_text` — removes text that can hold a secret.
+- `path_below` — the path of a file below the scanned folder, whichever way the scanner or the user wrote it.
 - `GradeVerdict` / `RejectReason` — adversarial AI grading outcome (Confirmed / Rejected /
   NeedsReview).
 

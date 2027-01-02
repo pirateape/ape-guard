@@ -1,7 +1,7 @@
 // ApeGuard Baseline
 // Tells new findings apart from those in an earlier JSON report, for --fail-on
 
-use crate::find::{CanonicalFinding, Severity};
+use crate::find::{path_below, CanonicalFinding, Severity};
 use anyhow::Context;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -48,7 +48,7 @@ impl Baseline {
         })?;
         let mut known = HashMap::new();
         for f in report.findings {
-            let file = below(&f.file, &report.summary.target);
+            let file = path_below(&f.file, &report.summary.target).to_path_buf();
             *known
                 .entry((f.rule_id, file, f.severity as u8))
                 .or_default() += 1;
@@ -67,7 +67,7 @@ impl Baseline {
         findings
             .into_iter()
             .filter(|f| {
-                let file = below(&f.location.file, target);
+                let file = path_below(&f.location.file, target).to_path_buf();
                 let key = (f.rule_id.clone(), file, f.severity as u8);
                 match left.get_mut(&key) {
                     Some(count) if *count > 0 => {
@@ -79,16 +79,6 @@ impl Baseline {
             })
             .collect()
     }
-}
-
-/// The path below the scanned folder, which can be somewhere else in each scan
-fn below(file: &Path, target: &Path) -> PathBuf {
-    let below = file
-        .strip_prefix(target)
-        .ok()
-        .or_else(|| file.strip_prefix(target.canonicalize().ok()?).ok())
-        .unwrap_or(file);
-    below.strip_prefix(".").unwrap_or(below).to_path_buf()
 }
 
 #[cfg(test)]
@@ -146,5 +136,7 @@ mod tests {
         assert!(new(&known, "/ci/code", &[finding("/ci/code/a.py", 1, "High")]).is_empty());
         assert!(new(&known, ".", &[finding("./a.py", 1, "High")]).is_empty());
         assert_eq!(new(&known, ".", &[finding("b/a.py", 1, "High")]).len(), 1);
+        // Most scanners leave out the `./` of the folder that they get
+        assert!(new(&known, "./code", &[finding("code/a.py", 1, "High")]).is_empty());
     }
 }

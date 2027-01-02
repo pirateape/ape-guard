@@ -9,6 +9,7 @@ macro_rules! quiet_println {
     };
 }
 
+use anyhow::Context;
 use sha2::Digest as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -33,8 +34,9 @@ use crate::report;
 use crate::scanner::{
     aws_s3::AwsS3Scanner, betterleaks::Betterleaks, checkov::Checkov, container::ContainerScanner,
     context_drift, dast::DastScanner, gitleaks::Gitleaks, mcp_security::McpScanner,
-    osv::OsvScanner, semgrep::Semgrep, syft::Syft, terraform::TerraformScanner, tls::TlsScanner,
-    trivy::Trivy, trufflehog::Trufflehog, zizmor::Zizmor, Scanner, ScannerResult,
+    osv::OsvScanner, own_checks::OwnChecks, semgrep::Semgrep, syft::Syft,
+    terraform::TerraformScanner, tls::TlsScanner, trivy::Trivy, trufflehog::Trufflehog,
+    zizmor::Zizmor, Scanner, ScannerResult,
 };
 use crate::score;
 use crate::stride;
@@ -246,7 +248,7 @@ pub(crate) fn load_previous_findings(
 }
 
 /// The findings that make the scan fail (for CI exit codes)
-fn failing<'a>(
+pub fn failing<'a>(
     findings: &'a [find::CanonicalFinding],
     threshold: &cli::FailOnThreshold,
     baseline: Option<&Baseline>,
@@ -422,10 +424,20 @@ pub(crate) async fn run_scan(
         anyhow::bail!("--baseline has no effect without --fail-on or --ci");
     }
     let baseline = args.baseline.map(Baseline::read).transpose()?;
+    // Before anything runs, because it is an error if one of them doesn't work
+    let own_checks = if cfg.own_checks.is_empty() {
+        None
+    } else {
+        Some(OwnChecks::read(&cfg.own_checks)?)
+    };
+    let syft = Syft::with_binary(cfg.binaries.syft.clone())
+        .denied_licenses(&cfg.licenses.denied)
+        .context("can't use `licenses.denied` in the config")?;
     let output_path = PathBuf::from(output_dir);
     std::fs::create_dir_all(&output_path).ok();
 
     let findings_jsonl_path = output_path.join("found_findings.jsonl");
+    let sbom_file = output_path.join("sbom.cdx.json");
 
     // The first line says what the entries are about. Results of another target or
     // with other options must not be taken for results of this scan.
@@ -435,6 +447,8 @@ pub(crate) async fn run_scan(
         "web": web_target,
         "containers": containers,
         "strict": cfg.strict,
+        "denied_licenses": cfg.licenses.denied,
+        "own_checks": own_checks.as_ref().map(OwnChecks::digest),
     });
     let resume = resume
         && {
@@ -449,6 +463,10 @@ pub(crate) async fn run_scan(
         };
     if !resume {
         std::fs::write(&findings_jsonl_path, format!("{scan_line}\n"))?;
+        // An SBOM of an earlier scan would look like a part of this one
+        if sbom_file.exists() {
+            std::fs::remove_file(&sbom_file)?;
+        }
     }
 
     tracing::info!("Starting scan: {}", target);
@@ -510,7 +528,7 @@ pub(crate) async fn run_scan(
                 scanners.push(Box::new(Checkov::with_binary(cfg.binaries.checkov.clone())));
             }
             7 => {
-                scanners.push(Box::new(Syft::with_binary(cfg.binaries.syft.clone())));
+                scanners.push(Box::new(syft.clone().sbom_file(sbom_file.clone())));
             }
             8 => {
                 // Layer 8: Context Drift Detection
@@ -552,6 +570,10 @@ pub(crate) async fn run_scan(
             }
             _ => tracing::warn!("Unknown layer: {}", layer),
         }
+    }
+
+    if let Some(own_checks) = own_checks {
+        scanners.push(Box::new(own_checks));
     }
 
     // Warn if --web provided but layer 5 not selected
@@ -834,14 +856,15 @@ pub(crate) async fn run_scan(
     // Check fail-on threshold
     let baseline = baseline.as_ref();
     let mut fails = failing(&final_findings, fail_on, baseline, &target_path);
-    let all_findings = if fails.is_empty() && some_not_shown {
+    let all_findings = if some_not_shown {
         policy::evaluate_policies(all_findings, &policy_config).0
     } else {
         Vec::new()
     };
-    if fails.is_empty() {
+    if some_not_shown {
+        let shown = fails.len();
         fails = failing(&all_findings, fail_on, baseline, &target_path);
-        if !fails.is_empty() {
+        if fails.len() > shown {
             eprintln!(
                 "Findings at or above --fail-on are not in the report, because --severity leaves them out"
             );

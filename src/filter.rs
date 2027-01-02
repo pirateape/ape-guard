@@ -14,7 +14,9 @@
 // Configured via `filters:` section in .apeguard.yaml.
 
 use crate::config::{AcceptedFinding, FilterConfig};
-use crate::find::{CanonicalFinding, Confidence, GradeVerdict, ScannerType, Severity};
+use crate::find::{
+    path_below, CanonicalFinding, Confidence, GradeVerdict, ScannerType, Severity, AI_SKILL_TAG,
+};
 use std::path::Path;
 
 /// Statistics from a filter run — used for reporting and logging.
@@ -96,9 +98,6 @@ pub fn apply_fp_filters(
     config: &FilterConfig,
     target: &Path,
 ) -> (Vec<CanonicalFinding>, FilterStats) {
-    let full_target = target
-        .canonicalize()
-        .unwrap_or_else(|_| target.to_path_buf());
     let total_before = findings.len();
     let mut stats = FilterStats {
         total_before,
@@ -120,10 +119,7 @@ pub fn apply_fp_filters(
     findings.retain(|f| {
         // Folders above the scanned one say nothing about the code in it
         let file = &f.location.file;
-        let below = file
-            .strip_prefix(target)
-            .or_else(|_| file.strip_prefix(&full_target))
-            .unwrap_or(file);
+        let below = path_below(file, target);
         let is_code = is_about_source_code(f);
 
         // Stage 1: Path-based exclusions
@@ -246,9 +242,11 @@ fn is_excluded_path(path: &Path, config: &FilterConfig) -> bool {
 /// Whether the built-in exclusions may apply to a finding at all. They are meant
 /// for source code: a leaked secret is real wherever it is, and the location of a
 /// website or image finding only looks like a source file. A malicious package runs
-/// when it is installed, also in a test project.
+/// when it is installed, also in a test project. An assistant can use every file
+/// of a skill, whatever its folder is called.
 fn is_about_source_code(f: &CanonicalFinding) -> bool {
     !f.is_secret()
+        && !f.tags.iter().any(|tag| tag == AI_SKILL_TAG)
         && !matches!(
             f.scanner,
             ScannerType::Nuclei
@@ -347,6 +345,18 @@ mod tests {
     // --- Test stage 1: path exclusion ---
 
     #[test]
+    fn the_folder_above_says_nothing_also_when_it_is_written_with_a_dot() {
+        let cfg = FilterConfig::default();
+        let finding = make_finding("1", Severity::High, "tests/app/a.py", vec![], None);
+        for target in ["tests/app", "./tests/app", "./tests/app/"] {
+            let (keep, _) = apply_fp_filters(vec![finding.clone()], &cfg, Path::new(target));
+            assert_eq!(keep.len(), 1, "{target}");
+        }
+        let (keep, _) = apply_fp_filters(vec![finding], &cfg, Path::new("./tests/.."));
+        assert_eq!(keep.len(), 0);
+    }
+
+    #[test]
     fn test_excludes_vendor_paths() {
         let cfg = default_config();
         let findings = vec![
@@ -432,7 +442,7 @@ mod tests {
     }
 
     #[test]
-    fn secrets_websites_and_images_are_only_excluded_by_the_user() {
+    fn secrets_websites_images_and_skills_are_only_excluded_by_the_user() {
         let mut cfg = FilterConfig::default();
         let findings: Vec<_> = [
             (ScannerType::Gitleaks, "tests/a.py"),
@@ -441,19 +451,23 @@ mod tests {
                 ScannerType::TrivyContainer,
                 "app/node_modules/x/package.json",
             ),
+            (ScannerType::McpSecurity, "skill/examples/run.sh"),
         ]
         .into_iter()
         .map(|(scanner, file)| {
             let mut f = make_finding("1", Severity::Low, file, vec![], None);
             f.scanner = scanner;
+            if f.scanner == ScannerType::McpSecurity {
+                f.tags.push(AI_SKILL_TAG.to_string());
+            }
             f
         })
         .collect();
         let (keep, _) = apply_fp_filters(findings.clone(), &cfg, Path::new("."));
-        assert_eq!(keep.len(), 3);
+        assert_eq!(keep.len(), 4);
         cfg.exclude_paths = vec!["tests/".into()];
         let (keep, _) = apply_fp_filters(findings, &cfg, Path::new("."));
-        assert_eq!(keep.len(), 2);
+        assert_eq!(keep.len(), 3);
     }
 
     #[test]

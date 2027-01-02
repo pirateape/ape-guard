@@ -6,7 +6,27 @@
 // maturity model that builds on the CISA Zero Trust Maturity Model.
 // See: https://github.com/pirateape/unified-zero-trust-framework
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Tag of a finding in an AI skill. An assistant can use every file of a skill,
+/// so the folder of such a finding never hides it.
+pub const AI_SKILL_TAG: &str = "ai-skill";
+
+/// The path of a file below the scanned folder. Some scanners report full paths, and
+/// most leave out the `./` of a folder such as `./src`.
+pub fn path_below<'a>(file: &'a Path, target: &Path) -> &'a Path {
+    fn plain(path: &Path) -> &Path {
+        path.strip_prefix(".").unwrap_or(path)
+    }
+    let below = if file.is_absolute() {
+        file.strip_prefix(target)
+            .ok()
+            .or_else(|| file.strip_prefix(target.canonicalize().ok()?).ok())
+    } else {
+        plain(file).strip_prefix(plain(target)).ok()
+    };
+    below.unwrap_or_else(|| plain(file))
+}
 
 /// Normalized finding produced by any scanner.
 ///

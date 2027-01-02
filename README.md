@@ -42,7 +42,7 @@ apeguard scan
 
 ### Prerequisites
 
-Install at least one scanner tool. ApeGuard auto-detects them at runtime:
+The [Docker image](#docker) has all scanners in it. Without it, install at least one scanner tool. ApeGuard auto-detects them at runtime:
 
 ```bash
 # Secrets scanning (Layer 1)
@@ -109,14 +109,17 @@ Releases from 2.2.0 on also have `apeguard-aarch64-unknown-linux-gnu`, for Linux
 
 ### Docker
 
-There is no published image. Build it from a clone of this repository:
+The image has ApeGuard and every scanner that it can use, for x86_64 and ARM:
 
 ```bash
-docker build -t apeguard .
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/target" apeguard scan
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/target" ghcr.io/pirateape/ape-guard scan
 ```
 
-The reports are written to `.apeguard/reports` in the current folder. The image has Betterleaks, Semgrep, Trivy and Nuclei. The other scanners are reported as not run.
+The reports are written to `.apeguard/reports` in the current folder. Use a version, such as `ghcr.io/pirateape/ape-guard:2.4.0`, to always get the same scanners.
+
+The scanners download their rules and lists again for each scan. To keep them, and the scan history, add `-v apeguard-home:/home/apeguard`.
+
+Layer 11 needs the AWS CLI and your AWS account, so it doesn't run in the image. To build the image yourself, run `docker build -t apeguard .` in a clone of this repository.
 
 ---
 
@@ -164,6 +167,7 @@ apeguard report
 | Command       | Description                                                                      |
 | ------------- | -------------------------------------------------------------------------------- |
 | `scan`        | Run a full security assessment on a target directory, container, or web endpoint |
+| `ai-tools`    | List and check the AI tools on this computer. See [Your own AI tools](#your-own-ai-tools) |
 | `report`      | Regenerate reports from the last scan of a folder, or without one, of any folder |
 | `compare`     | Show which findings two saved scans don't have in common                         |
 | `init`        | Create a `.apeguard.yaml` configuration file                                     |
@@ -185,6 +189,7 @@ apeguard report
 | `--reports`       | Report type(s): `tech`, `exec`, `roadmap`                                                |
 | `--fail-on`       | Exit code behavior: `never`, `high`, `critical`. Also counts what `--severity` leaves out |
 | `--baseline`      | An earlier `apeguard-report.json`: only findings that it doesn't have count for `--fail-on`. See [Known findings](#known-findings) |
+| `--own-checks`    | File with your own checks (repeatable). See [Your own checks](#your-own-checks) |
 | `--ci`            | Same as `--fail-on high`, unless `--fail-on` is set                                      |
 | `--output-dir`    | Report output directory (default: `.apeguard/reports`)                                   |
 | `--strict`        | Also report secrets and code problems that a comment in the code excludes                |
@@ -219,9 +224,9 @@ Layer  3  SCA            Trivy                   filesystem dependency vulnerabi
 Layer  4  Container      Trivy image             container image vulnerabilities
 Layer  5  DAST           Nuclei                  dynamic web / template scanning
 Layer  6  IaC            Checkov                 Terraform / K8s / CloudFormation misconfig
-Layer  7  SBOM           Syft                    software bill of materials inventory
+Layer  7  SBOM           Syft                    software bill of materials, licenses
 Layer  8  Config drift   ContextDrift (native)   agent-context vs repository drift
-Layer  9  AI assistants  native                  MCP configs, hooks, settings and instructions in the folder
+Layer  9  AI assistants  native                  MCP configs, hooks, settings, instructions and skills in the folder
 Layer 10  Terraform IaC  Checkov                 Terraform files only (layer 6 has all IaC)
 Layer 11  AWS S3         aws                     public buckets in your AWS account
 Layer 12  TLS certs      openssl                 expired certificate files in the folder
@@ -245,6 +250,17 @@ The comparison happens on your machine. OSV-Scanner 2 downloads the public list 
 
 Only packages with an exact version are checked: a `package.json` without a lock file gives no result. A lock file that can't be read, or is a link, is a Low finding (`OSV-NOT-CHECKED`).
 
+### Licenses
+
+Layer 7 reports packages with a license that puts conditions on your own code or forbids some uses (`LICENSE:<package>`, Medium). By default these are AGPL, GPL, SSPL, BUSL and CC-BY-NC, but not LGPL. Make your own list in the config file:
+
+```yaml
+licenses:
+  denied: ["AGPL-*", "SSPL-*"] # replaces the built-in list, [] turns the check off
+```
+
+If a package gives a choice, such as `MIT OR GPL-3.0`, it is fine when one choice is. Use [`filters.accepted`](#known-findings) for a single package. Many lock files, such as `Cargo.lock` and `requirements.txt`, don't have licenses: `LICENSE-UNKNOWN` says how many packages were not checked for that reason. ApeGuard compares names and gives no legal advice.
+
 ### AI assistant files
 
 Layer 9 looks for files that make an AI coding assistant or VS Code do something that you didn't ask for, which is worth knowing before you open someone else's code:
@@ -261,9 +277,75 @@ Layer 9 looks for files that make an AI coding assistant or VS Code do something
 
 The hooks and settings are those of Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and VS Code. Many are useful and harmless: ApeGuard tells you that something can run, not whether it is harmful. It never runs or quotes what it finds.
 
+#### What is in a skill
+
+A skill is text that an assistant follows and scripts that it runs, often copied from someone else. ApeGuard reads **every file** in a folder with a `SKILL.md`, and the agents and commands in `.claude`. To check a skill before you use it, download it and run `apeguard scan <its folder> --layers 9`.
+
+| Rule                          | Severity | What it reports                                                                             |
+| ----------------------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `AI-SKILL-HIDDEN-CODE`        | High     | Encoded or scrambled code that is run                                                       |
+| `AI-SKILL-REVERSE-SHELL`      | High     | A command line that is given to another computer                                            |
+| `AI-SKILL-SENDS-SECRETS`      | High     | Key files or all environment variables that go to a network address                         |
+| `AI-SKILL-LOCKED-ARCHIVE`     | High     | An archive with a password, which virus scanners can't look into                            |
+| `AI-SKILL-WEAKENS-PROTECTION` | High     | Turning off a protection of macOS, Windows or Linux, or the command history                 |
+| `AI-SKILL-HIDES-ACTIONS`      | High     | Text that tells the assistant to keep something from you                                    |
+| `AI-SKILL-OVERRIDES`          | Medium   | Text that tells the assistant to ignore its instructions                                    |
+| `AI-SKILL-REMOTE-CODE`        | Medium   | Downloaded code that is run at once, such as `curl … \| sh`                                 |
+| `AI-SKILL-READS-SECRETS`      | Medium   | Reading key files or a key store                                                            |
+| `AI-SKILL-PERSISTENCE`        | Medium   | Scheduled tasks, services, SSH keys and lines in the start file of a shell                  |
+| `AI-SKILL-SUSPECT-ADDRESS`    | Medium   | Addresses that are often used for theft, such as webhook collectors, and bare IP addresses  |
+| `AI-SKILL-CHANGES-ASSISTANT`  | Medium   | Turning off the assistant's questions, or writing to its instructions                       |
+| `AI-SKILL-PROGRAM`            | Medium   | A compiled program, which you can't read                                                    |
+| `AI-AUTORUN`                  | Low      | A command that runs as soon as the skill is used                                            |
+| `AI-NOT-CHECKED`              | Low      | Archives, files over 5 MB and links to other places, which ApeGuard doesn't read            |
+
+These rules look for known patterns. A finding is a reason to read that part, not proof of bad intent: many good skills install a tool with `curl … | sh`. And a skill without findings can still be harmful. Each rule is reported once per file, at the first place.
+
+#### Your own AI tools
+
+```bash
+apeguard ai-tools                          # list and check
+apeguard ai-tools --json --fail-on high    # for a script
+```
+
+This looks in your home folder instead of a project. It lists the MCP servers and skills of Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, GitHub Copilot, Kiro, OpenCode, VS Code, Windsurf and Zed, and reports the same problems as layer 9. Nothing is started. Of an MCP server you see the program, the package, the host, and the names of the variables and headers that it gets, but never their values.
+
+Links that you made yourself, for example to share skills between tools, are followed. It doesn't look at settings in your projects (scan those with layer 9), at settings that an administrator made for the whole computer, or at tools that aren't in this list.
+
+### Your own checks
+
+Write checks for what matters in your team, such as an address or a function that nobody should use any more. A check is a [regular expression](https://docs.rs/regex/latest/regex/#syntax) with examples:
+
+```yaml
+# checks.yaml
+checks:
+  - id: old-login
+    title: The old login server is still used
+    severity: high # info, low, medium, high or critical
+    description: It is switched off in June. # optional
+    fix: Use login.example.com. # optional
+    files: ["*.conf", "deploy/**/*.yml"] # optional, without it every file
+    pattern: 'https?://old-login\.example\.com'
+    examples:
+      - text: |
+          name = app
+          url = http://old-login.example.com/a
+        lines: [2] # where the check has to find it
+      - text: url = https://login.example.com
+        lines: [] # here it must find nothing
+```
+
+```bash
+apeguard scan --own-checks checks.yaml
+```
+
+The findings have the rule `OWN:<id>`. The checks run next to the layers that you choose. To always use them, set `own_checks: [checks.yaml]` in the config file, where the path starts at the folder of that file.
+
+ApeGuard tries all examples before each scan, and stops if one has another result, so a check with a mistake can't look like a clean scan. At least one example has to find something. A name in `files` without a `/` counts in every folder. `.git` and `node_modules` are not checked, and a link is a Low finding (`OWN-NOT-CHECKED`). A file with checks in the scanned folder is only used if you name it. For checks that understand the code, use Semgrep rules.
+
 ### Hidden findings
 
-Findings in test, vendor and build folders are left out of the reports, and the summary says how many. Secrets are always reported, also in test code. Change this in the `filters` section of the [configuration](#configuration).
+Findings in test, vendor and build folders are left out of the reports, and the summary says how many. Secrets and findings in AI skills are always reported. Change this in the `filters` section of the [configuration](#configuration).
 
 ### Pipeline
 
@@ -376,6 +458,7 @@ For **engineering managers**. Prioritized remediation plan organized by time hor
 
 ### Additional Formats
 
+- **SBOM** (`sbom.cdx.json`) — Every package with its version and licence, in the [CycloneDX](https://cyclonedx.org) format, for example for a customer or for Dependency-Track. Written by layer 7
 - **JSON** (`apeguard-report.json`) — Machine-readable output for CI/CD pipelines and tool integration
 - **SARIF 2.1** (`apeguard-report.sarif`) — Standardized format for GitHub Security tab and SARIF-compatible tooling
 - **HTML** (`apeguard-report.html`) — Self-contained dark-themed report with charts, the ZT scorecard, findings, attack chains, and architecture diagram
@@ -414,6 +497,9 @@ filters:
   exclude_examples: false
   exclude_paths: [] # your own: parts of a path. These also hide secrets
   accepted: [] # see "Known findings"
+own_checks: [] # files with your own checks, see "Your own checks"
+licenses:
+  denied: ["AGPL-*", "GPL-*"] # see "Licenses" for the built-in list
 policy:
   enabled: false # same as --policy
   policy_dir: .apeguard/policies # starts at the folder of this file
@@ -527,10 +613,13 @@ src/
 │   ├── container.rs   # Layer 4: Container image scanning
 │   ├── dast.rs        # Layer 5: DAST (Nuclei)
 │   ├── checkov.rs     # Layer 6: IaC misconfiguration scanning
+│   ├── licenses.rs    # Layer 7: Licenses that packages must not have
+│   ├── own_checks.rs  # The user's own checks (--own-checks)
 │   ├── syft.rs        # Layer 7: SBOM inventory
 │   ├── context_drift/ # Layer 8: Context drift
 │   ├── mcp_security.rs # Layer 9: MCP security
 │   ├── ai_files.rs    # Layer 9: Other files of AI assistants
+│   ├── skill_files.rs # Layer 9: What is in AI skills
 │   ├── terraform.rs   # Layer 10: Terraform IaC
 │   ├── aws_s3.rs      # Layer 11: AWS S3 buckets
 │   ├── tls.rs         # Layer 12: TLS certificates
@@ -546,6 +635,7 @@ src/
 ├── report/
 │   └── mod.rs         # Report generator (markdown, JSON, SARIF, HTML)
 ├── dedup.rs           # Finding deduplication
+├── ai_tools.rs        # The AI tools in the user's home folder (ai-tools command)
 ├── baseline.rs        # Findings of an earlier scan, for --baseline
 ├── filter.rs          # False-positive suppression
 ├── reachability.rs    # Import-graph reachability
@@ -603,6 +693,7 @@ You may use, copy, modify, and redistribute this software in any project — inc
 | ---------- | ---------- | ----------------------- |
 | Betterleaks | MIT       | 1 — Secrets             |
 | Gitleaks   | MIT        | 1 — Secrets             |
+| TruffleHog | AGPL-3.0   | 1 — Secrets             |
 | Semgrep CE | LGPL-2.1   | 2 — SAST                |
 | Trivy      | Apache 2.0 | 3 + 4 — SCA / Container |
 | Nuclei     | MIT        | 5 — DAST                |
