@@ -4,6 +4,10 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `skills/apeguard` has instructions for AI assistants that use ApeGuard
+
 ## [2.4.0] — 2027-01-02
 
 ### Added

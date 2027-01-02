@@ -3,6 +3,8 @@
 Agent skills extend an AI agent's capabilities with project-specific
 instructions and resources. This directory is the project's curated skill home.
 
+`apeguard/` is for everyone who uses ApeGuard. The others are for work on this repository.
+
 ## Format (Agent Skills spec — https://agentskills.io)
 
 Each skill is a directory containing a `SKILL.md` with YAML frontmatter:
