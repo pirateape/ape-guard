@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
 pub struct Syft {
     binary: String,
     /// Where to write a CycloneDX file with the same packages

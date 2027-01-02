@@ -430,6 +430,9 @@ pub(crate) async fn run_scan(
     } else {
         Some(OwnChecks::read(&cfg.own_checks)?)
     };
+    let syft = Syft::with_binary(cfg.binaries.syft.clone())
+        .denied_licenses(&cfg.licenses.denied)
+        .context("can't use `licenses.denied` in the config")?;
     let output_path = PathBuf::from(output_dir);
     std::fs::create_dir_all(&output_path).ok();
 
@@ -525,12 +528,7 @@ pub(crate) async fn run_scan(
                 scanners.push(Box::new(Checkov::with_binary(cfg.binaries.checkov.clone())));
             }
             7 => {
-                scanners.push(Box::new(
-                    Syft::with_binary(cfg.binaries.syft.clone())
-                        .denied_licenses(&cfg.licenses.denied)
-                        .context("can't use `licenses.denied` in the config")?
-                        .sbom_file(sbom_file.clone()),
-                ));
+                scanners.push(Box::new(syft.clone().sbom_file(sbom_file.clone())));
             }
             8 => {
                 // Layer 8: Context Drift Detection

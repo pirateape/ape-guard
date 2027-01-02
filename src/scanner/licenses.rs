@@ -3,6 +3,7 @@
 use glob::{MatchOptions, Pattern, PatternError};
 
 /// Licenses that a package must not have
+#[derive(Clone)]
 pub struct Denied(Vec<Pattern>);
 
 impl Denied {

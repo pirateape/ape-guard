@@ -1715,6 +1715,24 @@ policy_actions contains entry if {
     }
 
     #[test]
+    fn a_wrong_license_pattern_stops_the_scan_before_it_removes_anything() {
+        let machine = Machine::new(&[]);
+        std::fs::create_dir_all(machine.path("out")).unwrap();
+        for file in ["out/found_findings.jsonl", "out/sbom.cdx.json"] {
+            std::fs::write(machine.path(file), "earlier").unwrap();
+        }
+        let args = ["scan", "code", "--layers", "7", "--output-dir", "out"];
+        machine
+            .run_with_config("licenses:\n  denied: ['GPL-[']\n", &args)
+            .code(1)
+            .stderr(predicate::str::contains("licenses.denied"));
+        for file in ["out/found_findings.jsonl", "out/sbom.cdx.json"] {
+            let text = std::fs::read_to_string(machine.path(file)).unwrap();
+            assert_eq!(text, "earlier", "{file}");
+        }
+    }
+
+    #[test]
     fn with_a_baseline_only_new_findings_fail_the_scan() {
         let machine = Machine::new(&[("gitleaks", &gitleaks_finds("config.py"))]);
         machine.scan("1", &["--ci"]).code(1);
