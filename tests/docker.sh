@@ -45,7 +45,7 @@ docker run --rm "$image" version
 
 jq -e '.summary.scanners_not_run == []' "$code/.apeguard/reports/apeguard-report.json"
 # Not Terraform: layer 10 is also Checkov, so its findings are merged with those of layer 6
-for scanner in Betterleaks Semgrep TrivyVuln Checkov Zizmor OsvScanner; do
+for scanner in Betterleaks Semgrep TrivyVuln Checkov Syft Zizmor OsvScanner; do
   jq -e --arg s "$scanner" 'any(.findings[]; .scanner == $s)' \
     "$code/.apeguard/reports/apeguard-report.json" >/dev/null ||
     { echo "$scanner found nothing"; exit 1; }
