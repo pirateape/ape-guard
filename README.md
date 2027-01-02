@@ -554,6 +554,10 @@ Most MCP clients start the server themselves, with a configuration like this:
 { "mcpServers": { "apeguard": { "command": "apeguard", "args": ["serve"] } } }
 ```
 
+### Instructions for AI assistants
+
+[`skills/apeguard/SKILL.md`](skills/apeguard/SKILL.md) tells an assistant how to scan, how to read the result without calling an incomplete scan clean, and what it has to ask you first. Copy the folder `skills/apeguard` to where your assistant looks for skills, such as `~/.claude/skills/` for Claude Code. For an assistant without skills, refer to the file in its instructions, such as `AGENTS.md`.
+
 ### MCP Tools
 
 | Tool | Description |
