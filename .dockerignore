@@ -1,0 +1,9 @@
+# The Dockerfile only copies these
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!fuzz
+!policies
+!src
+fuzz/target
