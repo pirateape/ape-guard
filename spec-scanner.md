@@ -37,7 +37,8 @@ Rust logic:
 - `container.rs` — ContainerScanner for container images (Layer 4), with the same `binaries.trivy` as layer 3
 - `dast.rs` — DastScanner via Nuclei (Layer 5); at most 30 minutes; a line of output that can't be read is a failure
 - `checkov.rs` — Checkov IaC misconfiguration (Layer 6)
-- `syft.rs` — Syft SBOM inventory (Layer 7)
+- `syft.rs` — Syft SBOM inventory (Layer 7). Also writes `sbom.cdx.json` in the output folder, with the name of the
+  scanned folder instead of its full path. The file is removed when Syft fails or another scan starts
 - `context_drift/` — ContextDriftScanner (Layer 8, native Rust; types/discover/parse/verify)
 - `mcp_security.rs` — McpScanner (Layer 9, native Rust; MCP configs in the scanned folder)
 - `ai_files.rs` — part of McpScanner: hooks, settings and instructions of AI assistants and VS Code. Reports what

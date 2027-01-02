@@ -426,6 +426,7 @@ pub(crate) async fn run_scan(
     std::fs::create_dir_all(&output_path).ok();
 
     let findings_jsonl_path = output_path.join("found_findings.jsonl");
+    let sbom_file = output_path.join("sbom.cdx.json");
 
     // The first line says what the entries are about. Results of another target or
     // with other options must not be taken for results of this scan.
@@ -449,6 +450,10 @@ pub(crate) async fn run_scan(
         };
     if !resume {
         std::fs::write(&findings_jsonl_path, format!("{scan_line}\n"))?;
+        // An SBOM of an earlier scan would look like a part of this one
+        if sbom_file.exists() {
+            std::fs::remove_file(&sbom_file)?;
+        }
     }
 
     tracing::info!("Starting scan: {}", target);
@@ -510,7 +515,9 @@ pub(crate) async fn run_scan(
                 scanners.push(Box::new(Checkov::with_binary(cfg.binaries.checkov.clone())));
             }
             7 => {
-                scanners.push(Box::new(Syft::with_binary(cfg.binaries.syft.clone())));
+                scanners.push(Box::new(
+                    Syft::with_binary(cfg.binaries.syft.clone()).sbom_file(sbom_file.clone()),
+                ));
             }
             8 => {
                 // Layer 8: Context Drift Detection

@@ -4,10 +4,12 @@ use crate::find::{CanonicalFinding, Confidence, FindingLocation, ScannerType, Se
 use crate::scanner::{generate_finding_id, is_empty_output, Scanner, ScannerError};
 use async_trait::async_trait;
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct Syft {
     binary: String,
+    /// Where to write a CycloneDX file with the same packages
+    sbom_file: Option<PathBuf>,
 }
 
 impl Syft {
@@ -15,6 +17,7 @@ impl Syft {
     pub fn new() -> Self {
         Syft {
             binary: "syft".to_string(),
+            sbom_file: None,
         }
     }
 
@@ -22,7 +25,13 @@ impl Syft {
     pub fn with_binary(path: Option<String>) -> Self {
         Syft {
             binary: path.unwrap_or_else(|| "syft".to_string()),
+            sbom_file: None,
         }
+    }
+
+    pub fn sbom_file(mut self, file: PathBuf) -> Self {
+        self.sbom_file = Some(file);
+        self
     }
 }
 
@@ -61,10 +70,30 @@ impl Scanner for Syft {
         crate::scanner::reject_flag_like_arg(&path.to_string_lossy())
             .map_err(|e| ScannerError::InvalidArgument(e.to_string()))?;
         let path_str = std::path::absolute(path)?.to_string_lossy().to_string();
-        let args = [path_str.as_str(), "-o", "json"];
+        // Otherwise the SBOM has the full path, often with the user's name
+        let full_path = path.canonicalize()?;
+        let name = full_path.file_name().unwrap_or_default().to_string_lossy();
+        let name = format!("--source-name={name}");
+        let sbom = match &self.sbom_file {
+            Some(file) => Some(std::path::absolute(file)?),
+            None => None,
+        };
+        let sbom_arg = sbom
+            .as_ref()
+            .map(|file| format!("cyclonedx-json={}", file.display()));
+        let mut args = vec![path_str.as_str(), &name, "-o", "json"];
+        if let Some(arg) = &sbom_arg {
+            args.extend(["-o", arg]);
+        }
         // Syft obeys .syft.yaml in the current folder
-        let output = crate::scanner::run_in_empty_folder(&self.binary, &args, 180).await?;
-        crate::scanner::stdout_on_success(output)
+        let output = crate::scanner::run_in_empty_folder(&self.binary, &args, 180)
+            .await
+            .and_then(crate::scanner::stdout_on_success);
+        if let (Err(_), Some(file)) = (&output, &sbom) {
+            // Half of an SBOM looks like a whole one
+            std::fs::remove_file(file).ok();
+        }
+        output
     }
 
     fn parse_output(&self, raw: &[u8]) -> Result<Vec<CanonicalFinding>, ScannerError> {
