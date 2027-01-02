@@ -412,6 +412,7 @@ For **engineering managers**. Prioritized remediation plan organized by time hor
 
 ### Additional Formats
 
+- **SBOM** (`sbom.cdx.json`) — Every package with its version and licence, in the [CycloneDX](https://cyclonedx.org) format, for example for a customer or for Dependency-Track. Written by layer 7
 - **JSON** (`apeguard-report.json`) — Machine-readable output for CI/CD pipelines and tool integration
 - **SARIF 2.1** (`apeguard-report.sarif`) — Standardized format for GitHub Security tab and SARIF-compatible tooling
 - **HTML** (`apeguard-report.html`) — Self-contained dark-themed report with charts, the ZT scorecard, findings, attack chains, and architecture diagram

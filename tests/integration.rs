@@ -1296,6 +1296,25 @@ echo '{"Results":[],"artifacts":[]}'
 "#;
 
     #[test]
+    fn syft_layer_writes_an_sbom_file_and_never_leaves_an_old_one() {
+        // Writes the SBOM where it is asked to, and fails when it is told to
+        let syft = r#"#!/bin/sh
+[ "$1" = --version ] && echo syft 1.0.0 && exit 0
+[ -e "$HOME/fail" ] && exit 1
+for arg; do case "$arg" in cyclonedx-json=*) echo "$*" >"${arg#*=}";; esac; done
+echo '{"artifacts": []}'
+"#;
+        let machine = Machine::new(&[("syft", syft)]);
+        machine.scan("7", &[]).success();
+        let sbom = machine.path("out/sbom.cdx.json");
+        let args = std::fs::read_to_string(&sbom).unwrap();
+        assert!(args.contains("--source-name=code "), "{args}");
+        std::fs::write(machine.path("home/fail"), "").unwrap();
+        machine.scan("7", &[]).code(2);
+        assert!(!sbom.exists());
+    }
+
+    #[test]
     fn trivy_and_syft_start_in_an_empty_folder() {
         let machine = Machine::new(&[("trivy", NEEDS_EMPTY_FOLDER), ("syft", NEEDS_EMPTY_FOLDER)]);
         std::fs::write(machine.path(".trivyignore"), "CVE-2024-0001\n").unwrap();
