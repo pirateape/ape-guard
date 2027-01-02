@@ -972,6 +972,90 @@ exit 14
         }
     }
 
+    /// Behaves like OSV-Scanner: sends package names away unless it is offline, obeys
+    /// settings and `.gitignore` unless told otherwise, and has one exit code for
+    /// a file that it can't read and for a list that it can't download
+    const OSV_SCANNER: &str = r#"#!/bin/sh
+[ "$1" = --version ] && echo "osv-scanner version: 2.8.1" && exit 0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --offline) offline=1 ;;
+    --download-offline-databases) download=1 ;;
+    --no-ignore) no_ignore=1 ;;
+    --config) config="$2"; shift ;;
+    /*) dir="$1" ;;
+  esac
+  shift
+done
+[ -n "$offline" ] || { echo "would send the packages away" >&2; exit 127; }
+[ -n "$download" ] && [ -n "$no_ignore" ] && [ -f "$config" ] || { echo '{"results":[]}'; exit 0; }
+code=0
+if [ -e "$dir/no-network" ]; then
+  echo "Error running vulnmatch/osvlocal enricher: could not load db for npm ecosystem" >&2; code=127
+fi
+if [ -e "$dir/broken/package-lock.json" ]; then
+  echo "Error running javascript/packagelockjson extractor: ${dir#/}/broken/package-lock.json: could not extract: bad" >&2; code=127
+fi
+echo '{"results":['
+if [ -e "$dir/tests/package-lock.json" ]; then
+  echo '{"source":{"path":"'"$dir"'/tests/package-lock.json","type":"lockfile"},"packages":[
+  {"package":{"name":"chalk","version":"5.6.1","ecosystem":"npm"},"vulnerabilities":[{"id":"MAL-2025-46969"},{"id":"GHSA-1"}]}]}'
+  code=1
+fi
+echo ']}'
+exit $code
+"#;
+
+    fn machine_with_packages(files: &[&str]) -> Machine {
+        let machine = Machine::new(&[("osv-scanner", OSV_SCANNER)]);
+        for file in files {
+            let file = machine.path("code").join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        machine
+    }
+
+    #[test]
+    fn malicious_packages_are_reported_also_in_a_test_project() {
+        let machine = machine_with_packages(&["tests/package-lock.json"]);
+        machine.scan("14", &["--fail-on", "critical"]).code(1);
+        assert_eq!(finding_rules(&machine), ["MAL-2025-46969"]);
+        let finding = &machine.report()["findings"][0];
+        assert_eq!(finding["file"], "tests/package-lock.json");
+        assert_eq!(finding["severity"], "Critical");
+    }
+
+    #[test]
+    fn package_layer_reports_files_that_were_not_checked() {
+        let machine = machine_with_packages(&["broken/package-lock.json"]);
+        std::os::unix::fs::symlink("elsewhere", machine.path("code/yarn.lock")).unwrap();
+        machine.scan("14", &[]).success();
+        assert_eq!(
+            finding_rules(&machine),
+            ["OSV-NOT-CHECKED", "OSV-NOT-CHECKED"]
+        );
+        let report = machine.report();
+        assert_eq!(report["findings"][0]["file"], "broken/package-lock.json");
+        assert_eq!(report["findings"][1]["file"], "yarn.lock");
+    }
+
+    #[test]
+    fn package_layer_without_the_list_is_not_clean() {
+        let machine = machine_with_packages(&["no-network"]);
+        machine
+            .scan("14", &[])
+            .code(2)
+            .stderr(predicate::str::contains("osv-scanner: failed"));
+    }
+
+    #[test]
+    fn package_layer_accepts_a_folder_without_packages() {
+        let machine = machine_with_packages(&[]);
+        machine.scan("14", &["--ci"]).success();
+        assert!(finding_rules(&machine).is_empty());
+    }
+
     fn finding_rules(machine: &Machine) -> Vec<String> {
         let report = machine.report();
         let findings = report["findings"].as_array().unwrap();
@@ -1496,6 +1580,95 @@ policy_actions contains entry if {
         assert_eq!(machine.report()["summary"]["findings_hidden"], 1);
         let text = std::fs::read_to_string(machine.path("out/technical-report.md")).unwrap();
         assert!(text.contains("| **Hidden by filters** | 1 |"), "{text}");
+    }
+
+    fn scan_accepting(machine: &Machine, accepted: &str) -> assert_cmd::assert::Assert {
+        let config = format!("filters:\n  accepted:\n{accepted}");
+        let mut args = vec!["scan", "code", "--layers", "1", "--output-dir", "out"];
+        args.extend(["--format", "json", "--ci"]);
+        machine.run_with_config(&config, &args)
+    }
+
+    #[test]
+    fn an_accepted_finding_passes_and_is_counted_as_hidden() {
+        let machine = Machine::new(&[("gitleaks", &gitleaks_finds("src/config.py"))]);
+        let entry =
+            "    - rule: aws-access-token\n      file: src/config.py\n      reason: made up\n";
+        scan_accepting(&machine, entry)
+            .success()
+            .stdout(predicate::str::contains("Hidden:  1"));
+        assert_eq!(found(&machine), 0);
+
+        // Until the day that was set
+        scan_accepting(&machine, &format!("{entry}      expires: 2020-01-31\n"))
+            .code(1)
+            .stderr(predicate::str::contains("2020-01-31"));
+        assert_eq!(found(&machine), 1);
+    }
+
+    #[test]
+    fn accepting_without_a_reason_or_with_a_typo_is_an_error() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_NOTHING)]);
+        for entry in [
+            "    - rule: a\n",
+            "    - rule: a\n      reason: ' '\n",
+            "    - rule: ''\n      reason: b\n",
+            "    - rule: a\n      reason: b\n      file: ./\n",
+            "    - rule: a\n      reason: b\n      expire: 2020-01-31\n",
+        ] {
+            scan_accepting(&machine, entry)
+                .code(1)
+                .stderr(predicate::str::contains("can't use the config file"));
+        }
+    }
+
+    #[test]
+    fn with_a_baseline_only_new_findings_fail_the_scan() {
+        let machine = Machine::new(&[("gitleaks", &gitleaks_finds("config.py"))]);
+        machine.scan("1", &["--ci"]).code(1);
+        let base = machine.path("base.json");
+        std::fs::copy(machine.path("out/apeguard-report.json"), &base).unwrap();
+        let gate = ["--ci", "--baseline", "base.json"];
+
+        // The finding is still in the report, and may have moved to another line
+        machine.scan("1", &gate).success();
+        assert_eq!(found(&machine), 1);
+        let gitleaks = machine.path("bin/gitleaks");
+        let moved = gitleaks_finds("config.py").replace(":3", ":9");
+        std::fs::write(&gitleaks, moved).unwrap();
+        machine.scan("1", &gate).success();
+
+        std::fs::write(&gitleaks, gitleaks_finds("other.py")).unwrap();
+        machine
+            .scan("1", &gate)
+            .code(1)
+            .stderr(predicate::str::contains("other.py"));
+        // Also when the report leaves it out
+        machine
+            .scan("1", &[&gate[..], &["--severity", "critical"]].concat())
+            .code(1);
+    }
+
+    #[test]
+    fn a_baseline_that_cannot_be_used_is_an_error() {
+        let machine = Machine::new(&[("gitleaks", GITLEAKS_FINDS_NOTHING)]);
+        std::fs::write(machine.path("base.json"), "{}").unwrap();
+        for file in ["missing.json", "base.json"] {
+            machine
+                .scan("1", &["--ci", "--baseline", file])
+                .code(1)
+                .stderr(predicate::str::contains(file));
+        }
+        // It would have no effect
+        std::fs::write(
+            machine.path("base.json"),
+            r#"{"summary":{"target":"code"},"findings":[]}"#,
+        )
+        .unwrap();
+        machine
+            .scan("1", &["--baseline", "base.json"])
+            .code(1)
+            .stderr(predicate::str::contains("--fail-on"));
     }
 
     #[test]

@@ -15,12 +15,13 @@ tags: []
 
 ## Responsibility
 
-`src/filter.rs` applies a 6-stage false-positive suppression pipeline after dedup and
+`src/filter.rs` applies a 7-stage false-positive suppression pipeline after dedup and
 before LLM grading: (1) path-based exclusions (test/vendor/examples + custom patterns),
 (2) test-code suppression (info/low in test files), (3) cross-scanner confirmation (require
 2+ scanners for low/info), (4) AI-grade rejection (drop grader-rejected findings from
 PREVIOUS runs — see post-grade pass below), (5) confidence threshold (drop below
-min_confidence), (6) severity floor (drop below min_severity). Returns filtered findings +
+min_confidence), (6) severity floor (drop below min_severity), (7) accepted findings (`filters.accepted`).
+Returns filtered findings +
 `FilterStats` (counts per stage + total removed).
 
 ## Post-grading grade-rejection pass
@@ -35,7 +36,7 @@ A rejected secret (`CanonicalFinding::is_secret`) is always kept, here and in st
 
 ## Boundary
 
-- **Allowed deps:** `config::FilterConfig`, `find::{CanonicalFinding, Confidence,
+- **Allowed deps:** `config::{FilterConfig, AcceptedFinding}`, `chrono`, `find::{CanonicalFinding, Confidence,
   GradeVerdict, ScannerType, Severity}`, `std::path::Path`.
 - **Forbidden reaches:** must not import `orchestrate`, `scanner`, `report`, `cli`, `main`.
 
@@ -46,7 +47,11 @@ A rejected secret (`CanonicalFinding::is_secret`) is always kept, here and in st
   `min_severity=None`.
 - The built-in exclusions compare whole folder names, and only below the scanned folder (`target`).
 - They never hide secrets (`CanonicalFinding::is_secret`), nor website and image findings, whose location
-  isn't a source file. `exclude_paths` is the user's own choice and applies to everything.
+  isn't a source file, nor malicious packages, which run when they are installed. `exclude_paths` is the user's
+  own choice and applies to everything.
+- An accepted finding has the same rule and is in the accepted file or folder. An entry without `file` never
+  covers a secret, as it would also cover the ones that leak later. After its `expires` day an entry has no effect,
+  and a warning says so.
 - The number removed goes into `ScanSummary.findings_hidden`, so that nothing is hidden silently.
 - `FilterConfig` is owned by `config.rs`; `filter.rs` reads it (read-only direction).
 

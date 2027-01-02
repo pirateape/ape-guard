@@ -4,7 +4,7 @@ type: module-design
 title: orchestrate.rs — scan pipeline orchestrator
 status: draft
 parent: apeguard-architecture
-depends-on: [apeguard-find, apeguard-scanner, apeguard-config, apeguard-cache, apeguard-chain, apeguard-dedup, apeguard-filter, apeguard-grade, apeguard-llm, apeguard-normalize, apeguard-policy, apeguard-reachability, apeguard-report, apeguard-score, apeguard-stride]
+depends-on: [apeguard-baseline, apeguard-find, apeguard-scanner, apeguard-config, apeguard-cache, apeguard-chain, apeguard-dedup, apeguard-filter, apeguard-grade, apeguard-llm, apeguard-normalize, apeguard-policy, apeguard-reachability, apeguard-report, apeguard-score, apeguard-stride]
 references: []
 implements: []
 covers: []
@@ -26,12 +26,12 @@ ZT scorecard → severity filter → policy-as-code → fail-on check → attack
 scoring → STRIDE → report generation. It also holds `ScanArgs` (pipeline arguments) and
 `ScanOutput` (all data `main.rs` and `mcp.rs` need; `save` records the scan in the cache), plus helpers
 `filter_by_severity`, `load_completed_scanners`, `load_previous_findings`,
-`check_fail_on`, `generate_summary_report`.
+`failing`, `generate_summary_report`.
 
 ## Boundary
 
-- **Allowed deps:** `cli`, `config`, `cache`, `chain`, `dedup`, `filter`, `find`,
-  `grade`, `llm`, `normalize`, `policy`, `reachability`, `report`, `scanner` (all 13
+- **Allowed deps:** `baseline`, `cli`, `config`, `cache`, `chain`, `dedup`, `filter`, `find`,
+  `grade`, `llm`, `normalize`, `policy`, `reachability`, `report`, `scanner` (all 14
   impls), `score`, `stride`, `tokio`, `futures`, `sha2`, `chrono`, `serde_json`,
   `std::fs`, `tracing`.
 - **Forbidden reaches:** `main.rs` and `mcp.rs` import it only for `run_scan` and its arguments and result; leaf analysis modules must not import orchestrate (no cycles).
@@ -55,6 +55,8 @@ scoring → STRIDE → report generation. It also holds `ScanArgs` (pipeline arg
   ZT scorecard, severity filter, and fail-on check — and counted in `findings_hidden`.
 - The fail-on check also counts findings that the severity filter removed: `--severity` only decides what
   the reports show. Policies are applied to them first, as to the others.
+- With `--baseline`, only findings that `baseline::Baseline` doesn't know count for the fail-on check. The reports
+  have all of them, and the new ones are listed on stderr. Without `--fail-on` the option is an error.
 - Attack chains and risk scores are computed after policy evaluation and severity filter.
 - `fail_threshold_reached` drives `std::process::exit(1)` in `main.rs` for CI.
 

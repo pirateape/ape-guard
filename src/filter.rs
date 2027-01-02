@@ -9,10 +9,11 @@
 //   4. AI-grade rejection:         drop findings the grader rejected
 //   5. Confidence threshold:       drop findings below configurable confidence
 //   6. Severity floor:            drop findings below configurable severity
+//   7. Accepted findings:          drop what the user decided to live with
 //
 // Configured via `filters:` section in .apeguard.yaml.
 
-use crate::config::FilterConfig;
+use crate::config::{AcceptedFinding, FilterConfig};
 use crate::find::{CanonicalFinding, Confidence, GradeVerdict, ScannerType, Severity};
 use std::path::Path;
 
@@ -26,6 +27,7 @@ pub struct FilterStats {
     pub grade_rejected: usize,
     pub confidence_filtered: usize,
     pub severity_filtered: usize,
+    pub accepted: usize,
     pub total_before: usize,
     pub total_after: usize,
 }
@@ -38,6 +40,7 @@ impl FilterStats {
             + self.grade_rejected
             + self.confidence_filtered
             + self.severity_filtered
+            + self.accepted
     }
 }
 
@@ -102,6 +105,18 @@ pub fn apply_fp_filters(
         ..Default::default()
     };
 
+    let today = chrono::Utc::now().date_naive();
+    let (accepted, expired): (Vec<_>, Vec<_>) = config
+        .accepted
+        .iter()
+        .partition(|a| a.expires.is_none_or(|last_day| today <= last_day));
+    for (a, last_day) in expired.iter().filter_map(|a| Some((a, a.expires?))) {
+        tracing::warn!(
+            "'{}' was accepted until {last_day}, so it counts again",
+            a.rule
+        );
+    }
+
     findings.retain(|f| {
         // Folders above the scanned one say nothing about the code in it
         let file = &f.location.file;
@@ -152,6 +167,12 @@ pub fn apply_fp_filters(
             }
         }
 
+        // Stage 7: Accepted findings
+        if accepted.iter().any(|a| is_accepted(f, below, a)) {
+            stats.accepted += 1;
+            return false;
+        }
+
         true
     });
 
@@ -195,6 +216,17 @@ fn confidence_level(f: &CanonicalFinding) -> u8 {
     }
 }
 
+/// Whether the user accepted a finding, whose path below the scanned folder is `file`.
+/// One kind of secret everywhere would also be each secret that leaks later.
+fn is_accepted(f: &CanonicalFinding, file: &Path, accepted: &AcceptedFinding) -> bool {
+    let plain = |path: &Path| path.strip_prefix(".").unwrap_or(path).to_path_buf();
+    f.rule_id == accepted.rule
+        && match &accepted.file {
+            Some(place) => plain(file).starts_with(plain(place)),
+            None => !f.is_secret(),
+        }
+}
+
 /// Whether the user's own `exclude_paths` cover a file (case-insensitive, part of the path)
 fn is_excluded_by_user(path: &Path, config: &FilterConfig) -> bool {
     let path = path.to_string_lossy().to_lowercase();
@@ -213,12 +245,16 @@ fn is_excluded_path(path: &Path, config: &FilterConfig) -> bool {
 
 /// Whether the built-in exclusions may apply to a finding at all. They are meant
 /// for source code: a leaked secret is real wherever it is, and the location of a
-/// website or image finding only looks like a source file.
+/// website or image finding only looks like a source file. A malicious package runs
+/// when it is installed, also in a test project.
 fn is_about_source_code(f: &CanonicalFinding) -> bool {
     !f.is_secret()
         && !matches!(
             f.scanner,
-            ScannerType::Nuclei | ScannerType::Zap | ScannerType::TrivyContainer
+            ScannerType::Nuclei
+                | ScannerType::Zap
+                | ScannerType::TrivyContainer
+                | ScannerType::OsvScanner
         )
 }
 
@@ -304,6 +340,7 @@ mod tests {
             require_cross_scanner_for_low: true,
             min_confidence: 0,
             min_severity: None,
+            accepted: vec![],
         }
     }
 
@@ -417,6 +454,36 @@ mod tests {
         cfg.exclude_paths = vec!["tests/".into()];
         let (keep, _) = apply_fp_filters(findings, &cfg, Path::new("."));
         assert_eq!(keep.len(), 2);
+    }
+
+    #[test]
+    fn accepted_findings_are_dropped_only_where_they_were_accepted() {
+        let kept = |rule: &str, file: Option<&str>, secret: bool| {
+            let cfg = FilterConfig {
+                accepted: vec![AcceptedFinding {
+                    rule: rule.into(),
+                    file: file.map(PathBuf::from),
+                    reason: "known".into(),
+                    expires: None,
+                }],
+                ..FilterConfig::default()
+            };
+            let mut finding = make_finding("a", Severity::High, "/code/src/a.py", vec![], None);
+            if secret {
+                finding.scanner = ScannerType::Gitleaks;
+            }
+            let (keep, stats) = apply_fp_filters(vec![finding], &cfg, Path::new("/code"));
+            assert_eq!(stats.accepted + keep.len(), 1);
+            assert_eq!(stats.total_removed(), stats.accepted);
+            keep.len() == 1
+        };
+        assert!(!kept("test-rule", None, false));
+        assert!(!kept("test-rule", Some("src/a.py"), true));
+        assert!(!kept("test-rule", Some("./src/"), false));
+        assert!(kept("test-rule", None, true));
+        assert!(kept("test-rule", Some("src/a"), false));
+        assert!(kept("test-rule", Some("a.py"), false));
+        assert!(kept("test", None, false));
     }
 
     #[test]
@@ -624,6 +691,7 @@ mod tests {
             require_cross_scanner_for_low: false,
             min_confidence: 0,
             min_severity: None,
+            accepted: vec![],
         };
         let findings = vec![
             make_finding("1", Severity::Info, "src/utils.test.ts", vec![], None),

@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 2.2.x   | ✅ Active |
-| < 2.2   | ⚪ Legacy |
+| 2.3.x   | ✅ Active |
+| < 2.3   | ⚪ Legacy |
 
 ## Reporting a Vulnerability
 

@@ -427,6 +427,7 @@ pub mod context_drift;
 pub mod dast;
 pub mod gitleaks;
 pub mod mcp_security;
+pub mod osv;
 pub mod semgrep;
 pub mod syft;
 pub mod terraform;

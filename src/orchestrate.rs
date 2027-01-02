@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use futures::future::join_all;
 
+use crate::baseline::Baseline;
 use crate::cache;
 use crate::chain;
 use crate::cli;
@@ -32,8 +33,8 @@ use crate::report;
 use crate::scanner::{
     aws_s3::AwsS3Scanner, betterleaks::Betterleaks, checkov::Checkov, container::ContainerScanner,
     context_drift, dast::DastScanner, gitleaks::Gitleaks, mcp_security::McpScanner,
-    semgrep::Semgrep, syft::Syft, terraform::TerraformScanner, tls::TlsScanner, trivy::Trivy,
-    trufflehog::Trufflehog, zizmor::Zizmor, Scanner, ScannerResult,
+    osv::OsvScanner, semgrep::Semgrep, syft::Syft, terraform::TerraformScanner, tls::TlsScanner,
+    trivy::Trivy, trufflehog::Trufflehog, zizmor::Zizmor, Scanner, ScannerResult,
 };
 use crate::score;
 use crate::stride;
@@ -92,6 +93,8 @@ pub(crate) struct ScanArgs<'a> {
     pub layers: &'a [u8],
     pub severity: &'a cli::SeverityFilter,
     pub fail_on: &'a cli::FailOnThreshold,
+    /// Report of an earlier scan: what it has doesn't make this one fail
+    pub baseline: Option<&'a Path>,
     pub output_dir: &'a Path,
     pub no_cache: bool,
     pub quiet: bool,
@@ -242,16 +245,45 @@ pub(crate) fn load_previous_findings(
     Ok(findings)
 }
 
-/// Check if any findings exceed the fail-on threshold (for CI exit codes)
-fn check_fail_on(findings: &[find::CanonicalFinding], threshold: &cli::FailOnThreshold) -> bool {
-    match threshold {
-        cli::FailOnThreshold::Never => false,
-        cli::FailOnThreshold::High => findings
-            .iter()
-            .any(|f| matches!(f.severity, find::Severity::High | find::Severity::Critical)),
-        cli::FailOnThreshold::Critical => findings
-            .iter()
-            .any(|f| matches!(f.severity, find::Severity::Critical)),
+/// The findings that make the scan fail (for CI exit codes)
+fn failing<'a>(
+    findings: &'a [find::CanonicalFinding],
+    threshold: &cli::FailOnThreshold,
+    baseline: Option<&Baseline>,
+    target: &Path,
+) -> Vec<&'a find::CanonicalFinding> {
+    use find::Severity::{Critical, High};
+    let at_threshold: Vec<_> = findings
+        .iter()
+        .filter(|f| match threshold {
+            cli::FailOnThreshold::Never => false,
+            cli::FailOnThreshold::High => matches!(f.severity, High | Critical),
+            cli::FailOnThreshold::Critical => matches!(f.severity, Critical),
+        })
+        .collect();
+    match baseline {
+        Some(baseline) => baseline.new_findings(at_threshold, target),
+        None => at_threshold,
+    }
+}
+
+/// Say which findings aren't in the baseline, because the reports have all of them
+fn print_new_findings(findings: &[&find::CanonicalFinding]) {
+    const SHOWN: usize = 20;
+    eprintln!("{} new since the baseline:", findings.len());
+    for f in findings.iter().take(SHOWN) {
+        let line = f.location.line.map(|l| format!(" line {l}"));
+        // `{:?}` keeps control characters in a file name away from the terminal
+        eprintln!(
+            "  {} {:?} in {:?}{}",
+            f.severity,
+            f.rule_id,
+            f.location.file,
+            line.unwrap_or_default()
+        );
+    }
+    if findings.len() > SHOWN {
+        eprintln!("  and {} more", findings.len() - SHOWN);
     }
 }
 
@@ -386,6 +418,10 @@ pub(crate) async fn run_scan(
     if !target_path.exists() {
         anyhow::bail!("There is no file or folder '{target}'");
     }
+    if args.baseline.is_some() && matches!(fail_on, cli::FailOnThreshold::Never) {
+        anyhow::bail!("--baseline has no effect without --fail-on or --ci");
+    }
+    let baseline = args.baseline.map(Baseline::read).transpose()?;
     let output_path = PathBuf::from(output_dir);
     std::fs::create_dir_all(&output_path).ok();
 
@@ -508,6 +544,12 @@ pub(crate) async fn run_scan(
                     Zizmor::with_binary(cfg.binaries.zizmor.clone()).strict(cfg.strict),
                 ));
             }
+            14 => {
+                // Layer 14: packages that are known to be malicious
+                scanners.push(Box::new(OsvScanner::with_binary(
+                    cfg.binaries.osv_scanner.clone(),
+                )));
+            }
             _ => tracing::warn!("Unknown layer: {}", layer),
         }
     }
@@ -566,7 +608,7 @@ pub(crate) async fn run_scan(
     let mut scanners_used: Vec<String> = Vec::new();
     let mut scanners_not_run: Vec<find::ScannerNotRun> = Vec::new();
 
-    // Cap concurrent scanner processes: a full 13-layer scan with many
+    // Cap concurrent scanner processes: a full 14-layer scan with many
     // containers would otherwise spawn dozens of simultaneous scanner binaries.
     const MAX_CONCURRENT_SCANNERS: usize = 8;
     let scanner_semaphore =
@@ -714,7 +756,7 @@ pub(crate) async fn run_scan(
     let mut findings_hidden = filter_stats.total_removed() as u32;
     if filter_stats.total_removed() > 0 {
         tracing::info!(
-            "FP filter removed {} findings (path:{}, test:{}, cross:{}, grade:{}, conf:{}, sev:{})",
+            "FP filter removed {} findings (path:{}, test:{}, cross:{}, grade:{}, conf:{}, sev:{}, accepted:{})",
             filter_stats.total_removed(),
             filter_stats.path_excluded,
             filter_stats.test_suppressed,
@@ -722,6 +764,7 @@ pub(crate) async fn run_scan(
             filter_stats.grade_rejected,
             filter_stats.confidence_filtered,
             filter_stats.severity_filtered,
+            filter_stats.accepted,
         );
     }
 
@@ -789,15 +832,24 @@ pub(crate) async fn run_scan(
         policy::evaluate_policies(final_findings, &policy_config);
 
     // Check fail-on threshold
-    let mut fail_threshold_reached = check_fail_on(&final_findings, fail_on);
-    if !fail_threshold_reached && some_not_shown {
-        let (all_findings, _) = policy::evaluate_policies(all_findings, &policy_config);
-        fail_threshold_reached = check_fail_on(&all_findings, fail_on);
-        if fail_threshold_reached {
+    let baseline = baseline.as_ref();
+    let mut fails = failing(&final_findings, fail_on, baseline, &target_path);
+    let all_findings = if fails.is_empty() && some_not_shown {
+        policy::evaluate_policies(all_findings, &policy_config).0
+    } else {
+        Vec::new()
+    };
+    if fails.is_empty() {
+        fails = failing(&all_findings, fail_on, baseline, &target_path);
+        if !fails.is_empty() {
             eprintln!(
                 "Findings at or above --fail-on are not in the report, because --severity leaves them out"
             );
         }
+    }
+    let fail_threshold_reached = !fails.is_empty();
+    if fail_threshold_reached && baseline.is_some() {
+        print_new_findings(&fails);
     }
 
     // Attack chains
@@ -912,7 +964,7 @@ pub(crate) async fn run_scan(
     if findings_hidden > 0 {
         quiet_println!(
             args.quiet,
-            "  Hidden:  {} (in test or vendor code, by your filters, or rejected by --grade)",
+            "  Hidden:  {} (in test or vendor code, by your filters, accepted, or rejected by --grade)",
             findings_hidden
         );
     }

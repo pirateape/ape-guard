@@ -7,7 +7,7 @@ use crate::stride::StrideConfig;
 use anyhow::Context;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -83,6 +83,52 @@ pub struct FilterConfig {
     pub min_confidence: u8,
     /// Minimum severity as u8. Findings below this are filtered. None = no floor.
     pub min_severity: Option<u8>,
+    /// Known findings that the user decided to live with
+    pub accepted: Vec<AcceptedFinding>,
+}
+
+/// A known finding that the user decided to live with. An unknown field is an
+/// error, as a typo in `expires` would accept the finding forever.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptedFinding {
+    /// Rule of the scanner, or the CVE
+    pub rule: String,
+    /// File or folder below the scanned one. Without it: everywhere, but not for secrets
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
+    /// Why this is fine
+    pub reason: String,
+    /// Last day on which this counts
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<chrono::NaiveDate>,
+}
+
+impl AcceptedFinding {
+    fn check(&self) -> anyhow::Result<()> {
+        if self.rule.trim().is_empty() {
+            anyhow::bail!("filters.accepted has an entry without a rule");
+        }
+        if self.reason.trim().is_empty() {
+            anyhow::bail!("filters.accepted has no reason for '{}'", self.rule);
+        }
+        let in_folder = |file: &PathBuf| {
+            let mut parts = file.components().filter(|p| *p != Component::CurDir);
+            let first = parts.next();
+            first.is_some()
+                && first
+                    .into_iter()
+                    .chain(parts)
+                    .all(|p| matches!(p, Component::Normal(_)))
+        };
+        if !self.file.as_ref().is_none_or(in_folder) {
+            anyhow::bail!(
+                "filters.accepted needs a file or folder below the scanned one for '{}'",
+                self.rule
+            );
+        }
+        Ok(())
+    }
 }
 
 impl Default for FilterConfig {
@@ -97,6 +143,7 @@ impl Default for FilterConfig {
             require_cross_scanner_for_low: false, // Off by default — too noisy for small teams
             min_confidence: 0,                    // Keep all confidence levels by default
             min_severity: None,                   // No severity floor by default
+            accepted: vec![],
         }
     }
 }
@@ -141,6 +188,8 @@ pub struct ScannerBinaries {
     pub syft: Option<String>,
     #[serde(default)]
     pub zizmor: Option<String>,
+    #[serde(default)]
+    pub osv_scanner: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,6 +267,7 @@ impl Default for Config {
                 checkov: None,
                 syft: None,
                 zizmor: None,
+                osv_scanner: None,
             },
             cache: CacheConfig {
                 enabled: true,
@@ -253,6 +303,11 @@ fn read_file(path: &Path) -> anyhow::Result<Config> {
         .with_context(|| format!("can't read the config file '{}'", path.display()))?;
     let mut cfg: Config = serde_yaml_ng::from_str(&contents)
         .with_context(|| format!("can't use the config file '{}'", path.display()))?;
+    for accepted in &cfg.filters.accepted {
+        accepted
+            .check()
+            .with_context(|| format!("can't use the config file '{}'", path.display()))?;
+    }
     let raw: serde_yaml_ng::Value = serde_yaml_ng::from_str(&contents)?;
     let names_policy_dir = raw.get("policy").and_then(|p| p.get("policy_dir"));
     if let (Some(_), Some(folder)) = (names_policy_dir, std::path::absolute(path)?.parent()) {
@@ -526,6 +581,9 @@ fn merge(base: &mut Config, overlay: Config) {
     if overlay.binaries.zizmor.is_some() {
         base.binaries.zizmor = overlay.binaries.zizmor;
     }
+    if overlay.binaries.osv_scanner.is_some() {
+        base.binaries.osv_scanner = overlay.binaries.osv_scanner;
+    }
     // Deep-merge cache settings — only override fields that differ from default
     if overlay.cache.enabled != def_cache.enabled {
         base.cache.enabled = overlay.cache.enabled;
@@ -593,6 +651,9 @@ fn merge(base: &mut Config, overlay: Config) {
     }
     if overlay.filters.min_severity != def_filters.min_severity {
         base.filters.min_severity = overlay.filters.min_severity;
+    }
+    if !overlay.filters.accepted.is_empty() {
+        base.filters.accepted = overlay.filters.accepted;
     }
     // Deep-merge reachability
     if overlay.reachability.enabled != def_reachability.enabled {
@@ -690,6 +751,7 @@ mod tests {
                 checkov: None,
                 syft: None,
                 zizmor: None,
+                osv_scanner: None,
             },
             ..Config::default()
         };
@@ -827,6 +889,7 @@ cache:
             checkov: None,
             syft: None,
             zizmor: None,
+            osv_scanner: None,
         };
         assert!(bins.gitleaks.is_none());
         assert!(bins.trufflehog.is_none());

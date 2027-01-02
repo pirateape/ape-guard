@@ -4,10 +4,15 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+## [2.3.0] — 2027-01-02
+
 ### Added
 
 - Layer 9 also checks the files that make an AI coding assistant or VS Code run code in the scanned folder: hooks, settings that hold a command, tasks that run when the folder is opened, actions that are approved in advance, and hidden characters in instructions. It covers Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and VS Code. **Expect more findings in layer 9 if you use these**. ApeGuard reports what can run, not whether it is harmful
 - Layer 13 checks GitHub Actions workflows with [zizmor](https://docs.zizmor.sh), for example for untrusted text in a command, actions that aren't pinned and rights that are too wide. It works offline and is not on by default. zizmor is a separate install, and `binaries.zizmor` sets its path
+- Layer 14 reports packages that are known to hold malicious code, such as the hacked `chalk` 5.6.1, with [OSV-Scanner](https://github.com/google/osv-scanner) 2. It compares on your machine, so no package names are sent, but it needs a network connection to get the public lists (more than 200 MB for npm, the first time). It is not on by default. OSV-Scanner is a separate install, and `binaries.osv_scanner` sets its path
+- `--baseline <report>` makes `--fail-on` and `--ci` fail only on findings that an earlier `apeguard-report.json` doesn't have
+- `filters.accepted` in the config file leaves out known findings, each with a reason and, if you like, a last day. They are counted as hidden
 
 ### Changed
 

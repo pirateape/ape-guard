@@ -20,7 +20,7 @@ apeguard scan
 
 ## Features
 
-- **13-layer scanning pipeline** — secrets, SAST, SCA, container, DAST, IaC, SBOM, context drift, MCP security, Terraform, AWS S3, TLS and GitHub Actions. Layers 1–4 run by default; choose others with `--layers`
+- **14-layer scanning pipeline** — secrets, SAST, SCA, container, DAST, IaC, SBOM, context drift, MCP security, Terraform, AWS S3, TLS, GitHub Actions and malicious packages. Layers 1–4 run by default; choose others with `--layers`
 - **Unified Zero Trust Framework mapping** — Every finding maps to the 12-pillar [UZTF](https://github.com/pirateape/unified-zero-trust-framework) with maturity scoring (Baseline → Advanced → Adaptive). Builds on the CISA Zero Trust Maturity Model as a foundational stepping stone.
 - **Multi-audience reports** — Technical (engineers), Executive (leadership), Roadmap (EMs)
 - **Multi-format output** — Markdown, JSON, SARIF, HTML
@@ -72,6 +72,10 @@ brew install syft
 # GitHub Actions workflows (Layer 13 — optional)
 brew install zizmor
 # or: pipx install zizmor
+
+# Malicious packages (Layer 14 — optional)
+brew install osv-scanner
+# or: https://github.com/google/osv-scanner/releases
 ```
 
 ### From source (Rust)
@@ -173,13 +177,14 @@ apeguard report
 
 | Option            | Description                                                                              |
 | ----------------- | ---------------------------------------------------------------------------------------- |
-| `--layers`        | Scanner layers to run, `1`–`13` (default: `1,2,3,4`). See [Layer Model](#layer-model)    |
+| `--layers`        | Scanner layers to run, `1`–`14` (default: `1,2,3,4`). See [Layer Model](#layer-model)    |
 | `--web`           | Web target URL for DAST scanning. Needs `--layers 5`                                     |
 | `--container`     | Container image(s) to scan (repeatable)                                                  |
 | `--severity`      | Lowest severity to report: `all`, `info`, `low`, `medium`, `high`, `critical`            |
 | `--format`        | Output format(s): `md`, `json`, `sarif`, `html`. The markdown reports are always written |
 | `--reports`       | Report type(s): `tech`, `exec`, `roadmap`                                                |
 | `--fail-on`       | Exit code behavior: `never`, `high`, `critical`. Also counts what `--severity` leaves out |
+| `--baseline`      | An earlier `apeguard-report.json`: only findings that it doesn't have count for `--fail-on`. See [Known findings](#known-findings) |
 | `--ci`            | Same as `--fail-on high`, unless `--fail-on` is set                                      |
 | `--output-dir`    | Report output directory (default: `.apeguard/reports`)                                   |
 | `--strict`        | Also report secrets and code problems that a comment in the code excludes                |
@@ -221,15 +226,24 @@ Layer 10  Terraform IaC  Checkov                 Terraform files only (layer 6 h
 Layer 11  AWS S3         aws                     public buckets in your AWS account
 Layer 12  TLS certs      openssl                 expired certificate files in the folder
 Layer 13  CI workflows   zizmor                  GitHub Actions workflows and actions
+Layer 14  Bad packages   OSV-Scanner             packages that are known to hold malicious code
 ```
 
-Layer 11 is the only one of layers 6–13 that doesn't look at the scanned folder. It uses your AWS credentials and only reads.
+Layer 11 is the only one of layers 6–14 that doesn't look at the scanned folder. It uses your AWS credentials and only reads.
 
 Layer 1 uses Betterleaks 2 or later, the successor of Gitleaks by the same author. Gitleaks still works: it is used when it is the only one installed, when `binaries.gitleaks` is set, or when `GITLEAKS_CONFIG` holds your own rules. Betterleaks could check with each service whether a secret works, but ApeGuard always switches that off, so no secret leaves your machine.
 
 Settings files for the scanners in the scanned code, such as `.gitleaks.toml`, `.semgrepignore` or `.trivyignore`, have no effect, so that the code can't hide its own problems. To use your own settings, set `BETTERLEAKS_CONFIG` or `GITLEAKS_CONFIG` to a file you trust (`ZIZMOR_CONFIG` for zizmor). Comments that accept a single line, such as `gitleaks:allow` or `nosemgrep`, still work.
 
 For code you don't trust, add `--strict`: it also reports what these comments exclude in Betterleaks, Gitleaks, Semgrep and zizmor. It doesn't cover comments for the other scanners, such as `trufflehog:ignore`, `trivy:ignore` and `checkov:skip`.
+
+### Malicious packages
+
+Layer 3 reports packages with a vulnerability. Layer 14 reports packages that are themselves an attack, such as `chalk` 5.6.1, which was hacked. It compares the exact versions in your lock files with the public list of [malicious packages](https://github.com/ossf/malicious-packages). Every match is Critical, also in a test project, because such code usually runs when the package is installed.
+
+The comparison happens on your machine. OSV-Scanner 2 downloads the public list of each package registry that you use and keeps it. The list for npm is more than 200 MB, so the first scan takes longer. Without a network connection the layer fails, because an old list would miss new attacks.
+
+Only packages with an exact version are checked: a `package.json` without a lock file gives no result. A lock file that can't be read, or is a link, is a Low finding (`OSV-NOT-CHECKED`).
 
 ### AI assistant files
 
@@ -268,7 +282,8 @@ Target
   terraform ────┤
   aws_s3 ───────┤
   tls ──────────┤
-  zizmor ───────┘
+  zizmor ───────┤
+  osv-scanner ──┘
         │
         ▼
   Cross-reference ── links findings at the same file and line
@@ -388,6 +403,7 @@ binaries:
   checkov: null
   syft: null
   zizmor: null
+  osv_scanner: null
 llm:
   enabled: false # Ollama remediation suggestions
   endpoint: http://localhost:11434
@@ -397,6 +413,7 @@ filters:
   exclude_vendor: true # also build output, such as dist and target
   exclude_examples: false
   exclude_paths: [] # your own: parts of a path. These also hide secrets
+  accepted: [] # see "Known findings"
 policy:
   enabled: false # same as --policy
   policy_dir: .apeguard/policies # starts at the folder of this file
@@ -405,6 +422,32 @@ policy:
 `apeguard init` writes every available setting. The scan cache is kept in your user cache folder (`~/.cache/apeguard`, or `~/Library/Caches/apeguard` on macOS) unless `cache.path` is set. Scans older than `cache.ttl_hours` (default 2160, which is 90 days) are deleted; 0 keeps them all.
 
 Policies are never read from the scanned folder unless you choose it, because they can hide findings. Without `policy_dir`, ApeGuard looks in `~/.apeguard/policies`.
+
+### Known findings
+
+To use `--fail-on` in a project that already has findings, keep a JSON report and only fail on what is new:
+
+```bash
+apeguard scan --format json --output-dir baseline
+apeguard scan --ci --baseline baseline/apeguard-report.json
+```
+
+The reports still show every finding. A finding counts as known when the rule, file and severity are the same, also when it moved to another line. So if you fix one and add another of the same kind in the same file, the new one isn't noticed. Make the baseline with the same layers and without `--severity`. In CI, take it from a place that a pull request can't change, such as the main branch.
+
+To leave a finding out for good, accept it in the config file, with a reason:
+
+```yaml
+filters:
+  accepted:
+    - rule: CVE-2024-12345 # the rule in the report
+      reason: We don't use the affected function
+      expires: 2027-06-30 # optional: the last day that this counts
+    - rule: generic-api-key
+      file: docs/example.md # a file, or a folder and everything in it
+      reason: Made-up key in the manual
+```
+
+Without `file`, an entry counts everywhere, but never for secrets. Accepted findings are not in the reports or the Zero Trust score. They are part of the "Hidden by filters" number.
 
 Command-line options win over `APEGUARD_LAYERS`, `APEGUARD_SEVERITY` and `APEGUARD_OUTPUT_DIR`, which win over the config file. A wrong value or a missing `--config` file is an error.
 
@@ -429,7 +472,7 @@ Most MCP clients start the server themselves, with a configuration like this:
 
 | Tool | Description |
 |------|-------------|
-| `scan` | Run a full security assessment (layers 1-13) with optional severity filter. Uses your filters and policies, like `apeguard scan` |
+| `scan` | Run a full security assessment (layers 1-14) with optional severity filter. Uses your filters and policies, like `apeguard scan` |
 | `findings` | Return findings from the last scan with severity filter and limit |
 | `scorecard` | Return the Zero Trust scorecard for the last scan |
 | `chains` | Return the attack-chain analysis for the last scan |
@@ -491,7 +534,8 @@ src/
 │   ├── terraform.rs   # Layer 10: Terraform IaC
 │   ├── aws_s3.rs      # Layer 11: AWS S3 buckets
 │   ├── tls.rs         # Layer 12: TLS certificates
-│   └── zizmor.rs      # Layer 13: GitHub Actions workflows
+│   ├── zizmor.rs      # Layer 13: GitHub Actions workflows
+│   └── osv.rs         # Layer 14: Malicious packages
 ├── find/
 │   └── mod.rs         # Canonical finding, severity, scorecard, grade, risk types
 ├── normalize.rs       # ZT pillar mapping + MITRE ATT&CK
@@ -502,6 +546,7 @@ src/
 ├── report/
 │   └── mod.rs         # Report generator (markdown, JSON, SARIF, HTML)
 ├── dedup.rs           # Finding deduplication
+├── baseline.rs        # Findings of an earlier scan, for --baseline
 ├── filter.rs          # False-positive suppression
 ├── reachability.rs    # Import-graph reachability
 ├── policy.rs          # Policy-as-Code (Rego)
@@ -564,6 +609,7 @@ You may use, copy, modify, and redistribute this software in any project — inc
 | Checkov    | Apache 2.0 | 6 — IaC                 |
 | Syft       | Apache 2.0 | 7 — SBOM                |
 | zizmor     | MIT        | 13 — GitHub Actions     |
+| OSV-Scanner | Apache 2.0 | 14 — Malicious packages |
 
 ---
 

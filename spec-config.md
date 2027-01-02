@@ -46,5 +46,7 @@ that file, `APEGUARD_*` env vars, and CLI overrides.
 - A config file in the scanned folder is never loaded, only warned about: `binaries.*` would let a
   repository run its own programs.
 - Empty `layers` in an overlay does **not** override existing layers (defensive merge).
+- Every entry of `filters.accepted` needs a rule and a reason, and its `file` is below the scanned folder. An unknown
+  field is an error, because a typo in `expires` would accept the finding forever.
 - `store_findings` defaults `true`; set `false` to store only scan metadata (report/compare
   depend on stored findings).
