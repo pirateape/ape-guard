@@ -12,9 +12,10 @@ cat >"$code/app.py" <<'EOF'
 import subprocess
 import sys
 
-password = "Zx9kQ2mLw8RtVb4N"
 subprocess.call("ls " + sys.argv[1], shell=True)
 EOF
+# Made up, and not written as a password here, or this file is a finding itself
+printf '%s = "%s"\n' password Zx9kQ2mLw8RtVb4N >>"$code/app.py"
 cat >"$code/main.tf" <<'EOF'
 resource "aws_s3_bucket" "b" {
   bucket = "b"
@@ -43,7 +44,8 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$code:/target" "$image" \
 docker run --rm "$image" version
 
 jq -e '.summary.scanners_not_run == []' "$code/.apeguard/reports/apeguard-report.json"
-for scanner in Betterleaks Semgrep TrivyVuln Checkov Terraform Zizmor OsvScanner; do
+# Not Terraform: layer 10 is also Checkov, so its findings are merged with those of layer 6
+for scanner in Betterleaks Semgrep TrivyVuln Checkov Zizmor OsvScanner; do
   jq -e --arg s "$scanner" 'any(.findings[]; .scanner == $s)' \
     "$code/.apeguard/reports/apeguard-report.json" >/dev/null ||
     { echo "$scanner found nothing"; exit 1; }
