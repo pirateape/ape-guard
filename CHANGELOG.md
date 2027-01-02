@@ -4,6 +4,8 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+## [2.4.0] — 2027-01-02
+
 ### Added
 
 - `--own-checks <file>` and `own_checks` in the config file run your own checks: regular expressions for the files you choose, each with examples. ApeGuard tries the examples before each scan, and stops if a check doesn't do what they say

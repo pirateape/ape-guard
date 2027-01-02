@@ -87,6 +87,7 @@ ApeGuard follows [Semantic Versioning](https://semver.org/):
 | ------- | ---------- | ------------------------------------------------------------------------------------------------------------------- |
 | 2.2.0   | 2027-01-01 | No findings dropped as duplicates, `--severity` no longer weakens `--fail-on`, complete reports, Linux on ARM            |
 | 2.3.0   | 2027-01-02 | Betterleaks for secrets, checks of workflows, AI assistant files and malicious packages, baseline and accepted findings |
+| 2.4.0   | 2027-01-02 | Checks what is in AI skills and your own AI tools, your own checks, licenses, an SBOM file and a Docker image            |
 | 2.1.0   | 2026-12-27 | Findings that were hidden are reported, `--strict`, Nuclei and layers 9–12 repaired, MCP works with standard clients     |
 | 2.0.0   | 2026-12-20 | Incomplete scans are never reported as clean, no secrets in reports, config of the scanned folder is not loaded     |
 | 1.0.0   | 2026-11-15 | First stable release                                                                                                |

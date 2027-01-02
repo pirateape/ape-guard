@@ -1,6 +1,6 @@
 [package]
 name = "apeguard"
-version = "2.3.0"
+version = "2.4.0"
 edition = "2021"
 description = "One-command security posture assessment — layered scans, zero trust mapping, 3-audience reports"
 authors = ["APE-Brain"]
