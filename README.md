@@ -115,7 +115,7 @@ The image has ApeGuard and every scanner that it can use, for x86_64 and ARM:
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/target" ghcr.io/pirateape/ape-guard scan
 ```
 
-The reports are written to `.apeguard/reports` in the current folder. Use a version, such as `ghcr.io/pirateape/ape-guard:2.3.0`, to always get the same scanners.
+The reports are written to `.apeguard/reports` in the current folder. Use a version, such as `ghcr.io/pirateape/ape-guard:2.4.0`, to always get the same scanners.
 
 The scanners download their rules and lists again for each scan. To keep them, and the scan history, add `-v apeguard-home:/home/apeguard`.
 
