@@ -21,6 +21,18 @@ const DOCUMENTS: &[&str] = &[
     "docx", "dotx", "epub", "odp", "ods", "odt", "potx", "pptx", "xlsm", "xlsx", "xltx",
 ];
 
+/// Folders that assistants read skills, agents and commands from
+const SKILL_FOLDERS: &[&str] = &[
+    ".agents/skills",
+    ".claude/agents",
+    ".claude/commands",
+    ".claude/skills",
+    ".codex/skills",
+    ".cursor/skills",
+    ".gemini/skills",
+    ".github/skills",
+];
+
 /// Something in a skill that a person should look at
 struct Rule {
     id: &'static str,
@@ -310,7 +322,9 @@ pub(super) fn check(root: &Path, findings: &mut Vec<CanonicalFinding>) -> Result
         }
     }
     links.extend(links_below(root, &|link| {
-        is_skill(link) || link.parent().is_some_and(|p| p.ends_with("skills"))
+        is_skill(link)
+            || link.parent().is_some_and(|p| p.ends_with("skills"))
+            || SKILL_FOLDERS.iter().any(|folder| link.ends_with(folder))
     })?);
     if files.is_empty() && links.is_empty() {
         return Ok(());
@@ -810,8 +824,11 @@ mod tests {
         std::fs::create_dir_all(root.join("node_modules/c")).unwrap();
         std::fs::write(root.join("node_modules/c/SKILL.md"), "").unwrap();
         symlink("../../node_modules/c", root.join(".claude/skills/package")).unwrap();
+        symlink(other.path(), root.join(".claude/agents")).unwrap();
+        symlink("../s", root.join(".claude/commands")).unwrap();
         let not_checked = |file: &str| ("AI-NOT-CHECKED".to_string(), file.to_string(), None);
         let expected = [
+            not_checked(".claude/agents"),
             not_checked(".claude/skills/package"),
             not_checked(".claude/skills/there"),
             not_checked("s/outside-skill"),

@@ -11,7 +11,7 @@ use regex::Regex;
 use std::path::Path;
 
 /// File names that MCP clients read their servers from, in any folder
-const CONFIG_NAMES: &[&str] = &[
+pub(super) const CONFIG_NAMES: &[&str] = &[
     ".mcp.json",
     "mcp.json",
     "mcp-config.json",

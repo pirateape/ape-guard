@@ -1,6 +1,7 @@
 // Part of layer 9: files that make an AI coding assistant or an editor run code
 // Reports what can run or is approved in advance. It doesn't judge whether a
 // command is harmful, and never quotes one: a command can hold an API key.
+use super::mcp_security::CONFIG_NAMES;
 use super::{files_below, links_below, new_finding, ScannerError};
 use crate::find::{CanonicalFinding, ScannerType, Severity};
 use serde_json::Value;
@@ -98,11 +99,14 @@ pub(super) fn check(root: &Path) -> Result<Vec<CanonicalFinding>, ScannerError> 
 
     // Links aren't followed, but an assistant or editor does follow them
     let links = links_below(root, &|link| {
-        let is_folder = link
+        let has_settings = link
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| SETTINGS_FOLDERS.contains(&n.to_lowercase().as_str()));
-        is_folder || !matches!(kind_of(link), None | Some(Kind::Skill | Kind::Instructions))
+            .map(str::to_lowercase)
+            .is_some_and(|n| {
+                SETTINGS_FOLDERS.contains(&n.as_str()) || CONFIG_NAMES.contains(&n.as_str())
+            });
+        has_settings || !matches!(kind_of(link), None | Some(Kind::Skill | Kind::Instructions))
     })?;
     for link in links {
         let mut report = Report {
@@ -685,6 +689,7 @@ mod tests {
         symlink("x.json", root.join("other/.claude/settings.json")).unwrap();
         symlink("other", root.join(".vscode")).unwrap();
         symlink("AGENTS.md", root.join("CLAUDE.md")).unwrap();
+        symlink("x.json", root.join("other/.mcp.json")).unwrap();
         let findings = check(root).unwrap();
         let files: Vec<_> = findings
             .iter()
@@ -697,7 +702,8 @@ mod tests {
                     .unwrap()
             })
             .collect();
-        assert_eq!(files, [".vscode", "other/.claude/settings.json"]);
+        let expected = [".vscode", "other/.claude/settings.json", "other/.mcp.json"];
+        assert_eq!(files, expected);
         assert!(findings.iter().all(|f| f.rule_id == "AI-NOT-CHECKED"));
     }
 
