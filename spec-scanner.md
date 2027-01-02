@@ -39,6 +39,9 @@ Rust logic:
 - `checkov.rs` — Checkov IaC misconfiguration (Layer 6)
 - `syft.rs` — Syft SBOM inventory (Layer 7). Also writes `sbom.cdx.json` in the output folder, with the name of the
   scanned folder instead of its full path. The file is removed when Syft fails or another scan starts
+- `licenses.rs` — part of Syft: compares SPDX expressions with `licenses.denied`. With `OR` every choice has to be
+  denied, with `AND` one is enough. Text that isn't an expression is compared as a whole. A license with an exception
+  (`WITH`) only matches a pattern that has `WITH` too. Packages without a license are counted in `LICENSE-UNKNOWN`
 - `context_drift/` — ContextDriftScanner (Layer 8, native Rust; types/discover/parse/verify)
 - `mcp_security.rs` — McpScanner (Layer 9, native Rust; MCP configs in the scanned folder)
 - `ai_files.rs` — part of McpScanner: hooks, settings and instructions of AI assistants and VS Code. Reports what

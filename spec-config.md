@@ -23,7 +23,7 @@ flags**. The file is `--config`, or else the first of `~/.apeguard.yaml`,
 that file, `APEGUARD_*` env vars, and CLI overrides.
 `generate_init()` writes a default `.apeguard.yaml`. Sub-structs: `ScannerBinaries`,
 `CacheConfig` (with `store_findings` flag), `ReportConfig`, `FilterConfig`,
-`ContextDriftConfig`.
+`ContextDriftConfig`, `LicenseConfig`.
 
 ## Boundary
 
@@ -48,5 +48,6 @@ that file, `APEGUARD_*` env vars, and CLI overrides.
 - Empty `layers` in an overlay does **not** override existing layers (defensive merge).
 - Every entry of `filters.accepted` needs a rule and a reason, and its `file` is below the scanned folder. An unknown
   field is an error, because a typo in `expires` would accept the finding forever.
+- `licenses.denied` in the file replaces the built-in list, also with an empty one. An unknown field is an error.
 - `store_findings` defaults `true`; set `false` to store only scan metadata (report/compare
   depend on stored findings).

@@ -9,6 +9,7 @@ macro_rules! quiet_println {
     };
 }
 
+use anyhow::Context;
 use sha2::Digest as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -436,6 +437,7 @@ pub(crate) async fn run_scan(
         "web": web_target,
         "containers": containers,
         "strict": cfg.strict,
+        "denied_licenses": cfg.licenses.denied,
     });
     let resume = resume
         && {
@@ -516,7 +518,10 @@ pub(crate) async fn run_scan(
             }
             7 => {
                 scanners.push(Box::new(
-                    Syft::with_binary(cfg.binaries.syft.clone()).sbom_file(sbom_file.clone()),
+                    Syft::with_binary(cfg.binaries.syft.clone())
+                        .denied_licenses(&cfg.licenses.denied)
+                        .context("can't use `licenses.denied` in the config")?
+                        .sbom_file(sbom_file.clone()),
                 ));
             }
             8 => {
