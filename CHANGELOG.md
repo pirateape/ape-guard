@@ -4,6 +4,10 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Layer 9 reads all files in the folder of an AI skill, and reports things such as downloaded code that is run, encoded code, key files that are sent away, locked archives, compiled programs, and text that tells the assistant to keep something from you. **Expect more findings in layer 9 if your project has skills**. Findings in a skill are also shown when they are in a test or package folder
+
 ## [2.3.0] — 2027-01-02
 
 ### Added

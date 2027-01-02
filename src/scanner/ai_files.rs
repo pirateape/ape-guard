@@ -71,6 +71,11 @@ fn kind_of(file: &Path) -> Option<Kind> {
     })
 }
 
+/// Whether a file is a skill, agent or command
+pub(super) fn is_skill(file: &Path) -> bool {
+    kind_of(file) == Some(Kind::Skill)
+}
+
 /// Findings for the settings and instructions of AI assistants below `root`
 pub(super) fn check(root: &Path) -> Result<Vec<CanonicalFinding>, ScannerError> {
     let mut findings = Vec::new();
@@ -107,18 +112,19 @@ pub(super) fn check(root: &Path) -> Result<Vec<CanonicalFinding>, ScannerError> 
         };
         report.not_checked("This is a link, and ApeGuard doesn't follow links");
     }
+    super::skill_files::check(root, &mut findings)?;
     Ok(findings)
 }
 
 /// Adds the findings of one file
-struct Report<'a> {
-    file: &'a Path,
-    content: &'a str,
-    findings: &'a mut Vec<CanonicalFinding>,
+pub(super) struct Report<'a> {
+    pub(super) file: &'a Path,
+    pub(super) content: &'a str,
+    pub(super) findings: &'a mut Vec<CanonicalFinding>,
 }
 
 impl Report<'_> {
-    fn add(
+    pub(super) fn add(
         &mut self,
         rule: &str,
         severity: Severity,
@@ -143,7 +149,7 @@ impl Report<'_> {
         self.findings.push(finding);
     }
 
-    fn not_checked(&mut self, why: &str) {
+    pub(super) fn not_checked(&mut self, why: &str) {
         self.add(
             "AI-NOT-CHECKED",
             Severity::Low,
@@ -191,7 +197,7 @@ impl Report<'_> {
     }
 
     /// Characters that a person doesn't see, but the AI model reads
-    fn check_hidden_text(&mut self) {
+    pub(super) fn check_hidden_text(&mut self) {
         for (i, line) in self.content.lines().enumerate() {
             if has_hidden_text(line) {
                 self.add(

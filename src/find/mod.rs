@@ -8,6 +8,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Tag of a finding in an AI skill. An assistant can use every file of a skill,
+/// so the folder of such a finding never hides it.
+pub const AI_SKILL_TAG: &str = "ai-skill";
+
 /// Normalized finding produced by any scanner.
 ///
 /// All scanner output is converted into this canonical structure

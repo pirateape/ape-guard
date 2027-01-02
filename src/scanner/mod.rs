@@ -429,6 +429,7 @@ pub mod gitleaks;
 pub mod mcp_security;
 pub mod osv;
 pub mod semgrep;
+mod skill_files;
 pub mod syft;
 pub mod terraform;
 pub mod tls;

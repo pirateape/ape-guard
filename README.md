@@ -221,7 +221,7 @@ Layer  5  DAST           Nuclei                  dynamic web / template scanning
 Layer  6  IaC            Checkov                 Terraform / K8s / CloudFormation misconfig
 Layer  7  SBOM           Syft                    software bill of materials inventory
 Layer  8  Config drift   ContextDrift (native)   agent-context vs repository drift
-Layer  9  AI assistants  native                  MCP configs, hooks, settings and instructions in the folder
+Layer  9  AI assistants  native                  MCP configs, hooks, settings, instructions and skills in the folder
 Layer 10  Terraform IaC  Checkov                 Terraform files only (layer 6 has all IaC)
 Layer 11  AWS S3         aws                     public buckets in your AWS account
 Layer 12  TLS certs      openssl                 expired certificate files in the folder
@@ -261,9 +261,33 @@ Layer 9 looks for files that make an AI coding assistant or VS Code do something
 
 The hooks and settings are those of Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and VS Code. Many are useful and harmless: ApeGuard tells you that something can run, not whether it is harmful. It never runs or quotes what it finds.
 
+#### What is in a skill
+
+A skill is text that an assistant follows and scripts that it runs, often copied from someone else. ApeGuard reads **every file** in a folder with a `SKILL.md`, and the agents and commands in `.claude`. To check a skill before you use it, download it and run `apeguard scan <its folder> --layers 9`.
+
+| Rule                          | Severity | What it reports                                                                             |
+| ----------------------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `AI-SKILL-HIDDEN-CODE`        | High     | Encoded or scrambled code that is run                                                       |
+| `AI-SKILL-REVERSE-SHELL`      | High     | A command line that is given to another computer                                            |
+| `AI-SKILL-SENDS-SECRETS`      | High     | Key files or all environment variables that go to a network address                         |
+| `AI-SKILL-LOCKED-ARCHIVE`     | High     | An archive with a password, which virus scanners can't look into                            |
+| `AI-SKILL-WEAKENS-PROTECTION` | High     | Turning off a protection of macOS, Windows or Linux, or the command history                 |
+| `AI-SKILL-HIDES-ACTIONS`      | High     | Text that tells the assistant to keep something from you                                    |
+| `AI-SKILL-OVERRIDES`          | Medium   | Text that tells the assistant to ignore its instructions                                    |
+| `AI-SKILL-REMOTE-CODE`        | Medium   | Downloaded code that is run at once, such as `curl … \| sh`                                 |
+| `AI-SKILL-READS-SECRETS`      | Medium   | Reading key files or a key store                                                            |
+| `AI-SKILL-PERSISTENCE`        | Medium   | Scheduled tasks, services, SSH keys and lines in the start file of a shell                  |
+| `AI-SKILL-SUSPECT-ADDRESS`    | Medium   | Addresses that are often used for theft, such as webhook collectors, and bare IP addresses  |
+| `AI-SKILL-CHANGES-ASSISTANT`  | Medium   | Turning off the assistant's questions, or writing to its instructions                       |
+| `AI-SKILL-PROGRAM`            | Medium   | A compiled program, which you can't read                                                    |
+| `AI-AUTORUN`                  | Low      | A command that runs as soon as the skill is used                                            |
+| `AI-NOT-CHECKED`              | Low      | Archives, files over 5 MB and links to other places, which ApeGuard doesn't read            |
+
+These rules look for known patterns. A finding is a reason to read that part, not proof of bad intent: many good skills install a tool with `curl … | sh`. And a skill without findings can still be harmful. Each rule is reported once per file, at the first place.
+
 ### Hidden findings
 
-Findings in test, vendor and build folders are left out of the reports, and the summary says how many. Secrets are always reported, also in test code. Change this in the `filters` section of the [configuration](#configuration).
+Findings in test, vendor and build folders are left out of the reports, and the summary says how many. Secrets and findings in AI skills are always reported. Change this in the `filters` section of the [configuration](#configuration).
 
 ### Pipeline
 
@@ -531,6 +555,7 @@ src/
 │   ├── context_drift/ # Layer 8: Context drift
 │   ├── mcp_security.rs # Layer 9: MCP security
 │   ├── ai_files.rs    # Layer 9: Other files of AI assistants
+│   ├── skill_files.rs # Layer 9: What is in AI skills
 │   ├── terraform.rs   # Layer 10: Terraform IaC
 │   ├── aws_s3.rs      # Layer 11: AWS S3 buckets
 │   ├── tls.rs         # Layer 12: TLS certificates
