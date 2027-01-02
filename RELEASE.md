@@ -35,6 +35,7 @@ The release workflow triggers automatically on `v*` tags and:
 - Generates SHA256 checksums per binary
 - Signs the checksums and the Linux binaries with GPG, if the `GPG_PRIVATE_KEY` secret is set
 - Attests build provenance (SLSA Level 1+)
+- Builds, tests and publishes the Docker image (`docker.yml`, a workflow of its own)
 - Creates a GitHub release with the version's section of `CHANGELOG.md` and the list of pull requests
 - Updates the Homebrew tap
 

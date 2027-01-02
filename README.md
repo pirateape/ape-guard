@@ -42,7 +42,7 @@ apeguard scan
 
 ### Prerequisites
 
-Install at least one scanner tool. ApeGuard auto-detects them at runtime:
+The [Docker image](#docker) has all scanners in it. Without it, install at least one scanner tool. ApeGuard auto-detects them at runtime:
 
 ```bash
 # Secrets scanning (Layer 1)
@@ -109,14 +109,17 @@ Releases from 2.2.0 on also have `apeguard-aarch64-unknown-linux-gnu`, for Linux
 
 ### Docker
 
-There is no published image. Build it from a clone of this repository:
+The image has ApeGuard and every scanner that it can use, for x86_64 and ARM:
 
 ```bash
-docker build -t apeguard .
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/target" apeguard scan
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/target" ghcr.io/pirateape/ape-guard scan
 ```
 
-The reports are written to `.apeguard/reports` in the current folder. The image has Betterleaks, Semgrep, Trivy and Nuclei. The other scanners are reported as not run.
+The reports are written to `.apeguard/reports` in the current folder. Use a version, such as `ghcr.io/pirateape/ape-guard:2.3.0`, to always get the same scanners.
+
+The scanners download their rules and lists again for each scan. To keep them, and the scan history, add `-v apeguard-home:/home/apeguard`.
+
+Layer 11 needs the AWS CLI and your AWS account, so it doesn't run in the image. To build the image yourself, run `docker build -t apeguard .` in a clone of this repository.
 
 ---
 
@@ -603,6 +606,7 @@ You may use, copy, modify, and redistribute this software in any project — inc
 | ---------- | ---------- | ----------------------- |
 | Betterleaks | MIT       | 1 — Secrets             |
 | Gitleaks   | MIT        | 1 — Secrets             |
+| TruffleHog | AGPL-3.0   | 1 — Secrets             |
 | Semgrep CE | LGPL-2.1   | 2 — SAST                |
 | Trivy      | Apache 2.0 | 3 + 4 — SCA / Container |
 | Nuclei     | MIT        | 5 — DAST                |

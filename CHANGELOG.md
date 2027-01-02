@@ -4,6 +4,14 @@ All notable changes to ApeGuard are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- A ready-made Docker image, `ghcr.io/pirateape/ape-guard`, for x86_64 and ARM. It now also has TruffleHog, Checkov, Syft, zizmor and OSV-Scanner, so only layer 11 needs something else
+
+### Fixed
+
+- A container without `HOME` set used `.apeguard.yaml` from the scanned folder as your own settings, because the scanned folder was also the home folder
+
 ## [2.3.0] — 2027-01-02
 
 ### Added

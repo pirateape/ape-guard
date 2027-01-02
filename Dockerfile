@@ -86,11 +86,66 @@ RUN ARCH=${TARGETARCH:-amd64} && \
     unzip -o "${ZIPFILE}" nuclei -d /usr/local/bin/ && \
     rm -f "${ZIPFILE}" "nuclei_${NUCLEI_VERSION}_checksums.txt"
 
+# Install TruffleHog (Layer 1), Syft (Layer 7) and OSV-Scanner (Layer 14) with checksum verification
+ARG TARGETARCH
+ARG TRUFFLEHOG_VERSION=3.100.2
+ARG SYFT_VERSION=1.58.0
+ARG OSV_SCANNER_VERSION=2.8.1
+RUN ARCH=${TARGETARCH:-amd64} && \
+    fetch() { \
+      curl -sSfLO "https://github.com/$1/$3" && \
+      curl -sSfLO "https://github.com/$1/$2" && \
+      grep " $3\$" "$2" | sha256sum -c - && rm -f "$2"; \
+    } && \
+    fetch "trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}" \
+      "trufflehog_${TRUFFLEHOG_VERSION}_checksums.txt" "trufflehog_${TRUFFLEHOG_VERSION}_linux_${ARCH}.tar.gz" && \
+    fetch "anchore/syft/releases/download/v${SYFT_VERSION}" \
+      "syft_${SYFT_VERSION}_checksums.txt" "syft_${SYFT_VERSION}_linux_${ARCH}.tar.gz" && \
+    fetch "google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}" \
+      "osv-scanner_SHA256SUMS" "osv-scanner_linux_${ARCH}" && \
+    tar xz -f trufflehog_*.tar.gz -C /usr/local/bin trufflehog && \
+    tar xz -f syft_*.tar.gz -C /usr/local/bin syft && \
+    install -m 755 "osv-scanner_linux_${ARCH}" /usr/local/bin/osv-scanner && \
+    rm -f trufflehog_*.tar.gz syft_*.tar.gz osv-scanner_linux_*
+
+# Install Checkov (Layers 6 + 10) and zizmor (Layer 13), each in its own virtualenv
+ARG CHECKOV_VERSION=3.4.20
+ARG ZIZMOR_VERSION=1.34.0
+RUN for tool in "checkov==${CHECKOV_VERSION}" "zizmor==${ZIZMOR_VERSION}"; do \
+      name="${tool%%=*}" && \
+      python3 -m venv "/opt/${name}" && \
+      "/opt/${name}/bin/pip" install --no-cache-dir "${tool}" && \
+      ln -sf "/opt/${name}/bin/${name}" "/usr/local/bin/${name}" || exit 1; \
+    done
+
+# Who made the tools in this image, and where their source code is
+COPY LICENSE /usr/share/doc/apeguard/LICENSE
+RUN printf '%s\n' \
+    "The scanners in this image are unchanged and have their own licenses:" \
+    "Betterleaks ${BETTERLEAKS_VERSION}, MIT: https://github.com/betterleaks/betterleaks/tree/v${BETTERLEAKS_VERSION}" \
+    "TruffleHog ${TRUFFLEHOG_VERSION}, AGPL-3.0: https://github.com/trufflesecurity/trufflehog/tree/v${TRUFFLEHOG_VERSION}" \
+    "Semgrep ${SEMGREP_VERSION}, LGPL-2.1: https://github.com/semgrep/semgrep/tree/v${SEMGREP_VERSION}" \
+    "Trivy ${TRIVY_VERSION}, Apache-2.0: https://github.com/aquasecurity/trivy/tree/v${TRIVY_VERSION}" \
+    "Nuclei ${NUCLEI_VERSION}, MIT: https://github.com/projectdiscovery/nuclei/tree/v${NUCLEI_VERSION}" \
+    "Checkov ${CHECKOV_VERSION}, Apache-2.0: https://github.com/bridgecrewio/checkov/tree/${CHECKOV_VERSION}" \
+    "Syft ${SYFT_VERSION}, Apache-2.0: https://github.com/anchore/syft/tree/v${SYFT_VERSION}" \
+    "zizmor ${ZIZMOR_VERSION}, MIT: https://github.com/zizmorcore/zizmor/tree/v${ZIZMOR_VERSION}" \
+    "OSV-Scanner ${OSV_SCANNER_VERSION}, Apache-2.0: https://github.com/google/osv-scanner/tree/v${OSV_SCANNER_VERSION}" \
+    > /usr/share/doc/apeguard/THIRD-PARTY
+
+LABEL org.opencontainers.image.source="https://github.com/pirateape/ape-guard" \
+      org.opencontainers.image.description="ApeGuard security scanner with its scanners" \
+      org.opencontainers.image.licenses="Elastic-2.0"
+
 COPY --from=builder /app/target/release/apeguard /usr/local/bin/apeguard
 
 # Create a non-root user for security
-RUN groupadd -r apeguard && useradd -r -g apeguard -d /target -s /sbin/nologin apeguard && \
-    mkdir -p /target && chown -R apeguard:apeguard /target
+# The home folder is not the scanned one, because ApeGuard reads its settings there.
+# Everyone can write to it, for `docker run --user`.
+RUN groupadd -r apeguard && useradd -r -g apeguard -d /home/apeguard -s /sbin/nologin apeguard && \
+    mkdir -p /target && chown -R apeguard:apeguard /target && \
+    install -d -m 1777 /home/apeguard
+ENV HOME=/home/apeguard
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD apeguard version > /dev/null || exit 1
