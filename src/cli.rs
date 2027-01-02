@@ -87,6 +87,11 @@ pub enum Command {
         #[arg(long, value_name = "FILE")]
         baseline: Option<PathBuf>,
 
+        /// File with your own checks (can repeat). Runs them next to the layers, and next
+        /// to the files of `own_checks` in the config
+        #[arg(long, value_name = "FILE")]
+        own_checks: Vec<PathBuf>,
+
         /// Resume a previous scan, skipping completed layers
         #[arg(long)]
         resume: bool,

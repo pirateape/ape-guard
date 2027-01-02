@@ -429,6 +429,7 @@ pub mod gitleaks;
 pub mod licenses;
 pub mod mcp_security;
 pub mod osv;
+pub mod own_checks;
 pub mod semgrep;
 mod skill_files;
 pub mod syft;

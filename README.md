@@ -186,6 +186,7 @@ apeguard report
 | `--reports`       | Report type(s): `tech`, `exec`, `roadmap`                                                |
 | `--fail-on`       | Exit code behavior: `never`, `high`, `critical`. Also counts what `--severity` leaves out |
 | `--baseline`      | An earlier `apeguard-report.json`: only findings that it doesn't have count for `--fail-on`. See [Known findings](#known-findings) |
+| `--own-checks`    | File with your own checks (repeatable). See [Your own checks](#your-own-checks) |
 | `--ci`            | Same as `--fail-on high`, unless `--fail-on` is set                                      |
 | `--output-dir`    | Report output directory (default: `.apeguard/reports`)                                   |
 | `--strict`        | Also report secrets and code problems that a comment in the code excludes                |
@@ -307,6 +308,37 @@ apeguard ai-tools --json --fail-on high    # for a script
 This looks in your home folder instead of a project. It lists the MCP servers and skills of Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, GitHub Copilot, Kiro, OpenCode, VS Code, Windsurf and Zed, and reports the same problems as layer 9. Nothing is started. Of an MCP server you see the program, the package, the host, and the names of the variables and headers that it gets, but never their values.
 
 Links that you made yourself, for example to share skills between tools, are followed. It doesn't look at settings in your projects (scan those with layer 9), at settings that an administrator made for the whole computer, or at tools that aren't in this list.
+
+### Your own checks
+
+Write checks for what matters in your team, such as an address or a function that nobody should use any more. A check is a [regular expression](https://docs.rs/regex/latest/regex/#syntax) with examples:
+
+```yaml
+# checks.yaml
+checks:
+  - id: old-login
+    title: The old login server is still used
+    severity: high # info, low, medium, high or critical
+    description: It is switched off in June. # optional
+    fix: Use login.example.com. # optional
+    files: ["*.conf", "deploy/**/*.yml"] # optional, without it every file
+    pattern: 'https?://old-login\.example\.com'
+    examples:
+      - text: |
+          name = app
+          url = http://old-login.example.com/a
+        lines: [2] # where the check has to find it
+      - text: url = https://login.example.com
+        lines: [] # here it must find nothing
+```
+
+```bash
+apeguard scan --own-checks checks.yaml
+```
+
+The findings have the rule `OWN:<id>`. The checks run next to the layers that you choose. To always use them, set `own_checks: [checks.yaml]` in the config file, where the path starts at the folder of that file.
+
+ApeGuard tries all examples before each scan, and stops if one has another result, so a check with a mistake can't look like a clean scan. At least one example has to find something. A name in `files` without a `/` counts in every folder. `.git` and `node_modules` are not checked, and a link is a Low finding (`OWN-NOT-CHECKED`). A file with checks in the scanned folder is only used if you name it. For checks that understand the code, use Semgrep rules.
 
 ### Hidden findings
 
@@ -462,6 +494,7 @@ filters:
   exclude_examples: false
   exclude_paths: [] # your own: parts of a path. These also hide secrets
   accepted: [] # see "Known findings"
+own_checks: [] # files with your own checks, see "Your own checks"
 licenses:
   denied: ["AGPL-*", "GPL-*"] # see "Licenses" for the built-in list
 policy:
@@ -578,6 +611,7 @@ src/
 │   ├── dast.rs        # Layer 5: DAST (Nuclei)
 │   ├── checkov.rs     # Layer 6: IaC misconfiguration scanning
 │   ├── licenses.rs    # Layer 7: Licenses that packages must not have
+│   ├── own_checks.rs  # The user's own checks (--own-checks)
 │   ├── syft.rs        # Layer 7: SBOM inventory
 │   ├── context_drift/ # Layer 8: Context drift
 │   ├── mcp_security.rs # Layer 9: MCP security

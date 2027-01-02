@@ -1158,6 +1158,42 @@ exit $code
     }
 
     #[test]
+    fn own_checks_run_from_the_option_and_the_config_file() {
+        let check = |id: &str, pattern: &str| {
+            format!(
+                "checks:\n  - {{id: {id}, title: T, severity: high, pattern: {pattern}, \
+                 examples: [{{text: {pattern}, lines: [1]}}]}}\n"
+            )
+        };
+        let machine = Machine::new(&[]);
+        std::fs::create_dir(machine.path("code/tests")).unwrap();
+        std::fs::write(machine.path("code/a.txt"), "aaa\nbbb\n").unwrap();
+        std::fs::write(machine.path("a.yaml"), check("one", "aaa")).unwrap();
+        std::fs::write(machine.path("home/b.yaml"), check("two", "bbb")).unwrap();
+        // The path starts at the folder of the config file
+        let config = "own_checks: [b.yaml]\n";
+        std::fs::write(machine.path("home/.apeguard.yaml"), config).unwrap();
+        machine
+            .scan("9", &["--own-checks", "a.yaml", "--fail-on", "high"])
+            .code(1);
+        let mut rules = finding_rules(&machine);
+        rules.sort();
+        assert_eq!(rules, ["OWN:one", "OWN:two"]);
+
+        // Results of other checks aren't used again
+        std::fs::write(machine.path("a.yaml"), check("one", "ccc")).unwrap();
+        machine
+            .scan("9", &["--own-checks", "a.yaml", "--resume"])
+            .success();
+        assert_eq!(finding_rules(&machine), ["OWN:two"]);
+
+        machine
+            .scan("9", &["--own-checks", "nowhere.yaml"])
+            .failure()
+            .stderr(predicate::str::contains("nowhere.yaml"));
+    }
+
+    #[test]
     fn s3_layer_reports_only_public_and_unchecked_buckets() {
         let aws = r#"#!/bin/sh
 [ "$1" = --version ] && echo aws-cli/2 && exit 0
