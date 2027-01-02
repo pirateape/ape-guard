@@ -45,6 +45,7 @@ orchestrate.rs ─┼─ scanner/  (17 scanner impls + Scanner trait; each impor
           ├─ stride.rs   ─────────────────────────── imports find
           ├─ policy.rs   ─────────────────────────── imports find + policy_pack (built-in rules)
           ├─ reachability.rs ─────────────────────── imports find
+          ├─ ai_tools.rs ─────────────────────────── imports find + scanner (ai-tools command)
           ├─ baseline.rs ─────────────────────────── imports find
           └─ filter.rs   ─┐                         imports find + config::FilterConfig
                           │

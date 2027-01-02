@@ -4,6 +4,7 @@
 // Architecture: docs/03-Projects/ApeGuard/ApeGuard_Architecture.md
 // P3/P4 stubs and future features — applied per-module, not globally
 // e.g. #[allow(dead_code)] on specific unused pub items in arch.rs, stride.rs
+pub(crate) mod ai_tools;
 pub(crate) mod arch;
 pub(crate) mod baseline;
 pub(crate) mod cache;
@@ -167,6 +168,23 @@ async fn main() -> anyhow::Result<()> {
                     eprintln!("  {}: {}", s.name, s.reason);
                 }
                 std::process::exit(EXIT_INCOMPLETE);
+            }
+        }
+        cli::Command::AiTools { json, fail_on } => {
+            let home = config::home().ok_or_else(|| anyhow::anyhow!("HOME is not set"))?;
+            let tools = ai_tools::check(&home)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&tools.json())?);
+            } else {
+                print!("{}", tools.text(&home));
+            }
+            let threshold = if args.ci && matches!(fail_on, cli::FailOnThreshold::Never) {
+                &cli::FailOnThreshold::High
+            } else {
+                fail_on
+            };
+            if !orchestrate::failing(&tools.findings, threshold, None, &home).is_empty() {
+                std::process::exit(1);
             }
         }
         cli::Command::Report { path, snapshot, .. } => {

@@ -246,7 +246,7 @@ pub(crate) fn load_previous_findings(
 }
 
 /// The findings that make the scan fail (for CI exit codes)
-fn failing<'a>(
+pub fn failing<'a>(
     findings: &'a [find::CanonicalFinding],
     threshold: &cli::FailOnThreshold,
     baseline: Option<&Baseline>,

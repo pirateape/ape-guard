@@ -18,7 +18,7 @@ tags: []
 `src/cli.rs` defines the clap `Args` structure and all `Command`/`ValueEnum` types:
 `Scan` (path, layers, web, container, severity, no_cache, format, reports, fail_on,
 baseline, resume, grade, context_drift, stride, policy, policy_dir, output_dir), `Report`,
-`Compare`, `Init`, `Config`, `Version`, `Completions`, `Serve`, `Cache`. It also defines
+`AiTools` (json, fail_on), `Compare`, `Init`, `Config`, `Version`, `Completions`, `Serve`, `Cache`. It also defines
 `parse()` and `generate_completions()`.
 
 ## Boundary
