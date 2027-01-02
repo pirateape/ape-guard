@@ -11,7 +11,7 @@ use regex::Regex;
 use std::path::Path;
 
 /// File names that MCP clients read their servers from, in any folder
-pub(super) const CONFIG_NAMES: &[&str] = &[
+pub(crate) const CONFIG_NAMES: &[&str] = &[
     ".mcp.json",
     "mcp.json",
     "mcp-config.json",
@@ -68,7 +68,7 @@ impl Scanner for McpScanner {
 }
 
 /// Never quotes the config: its lines can hold API keys
-fn check_config(
+pub(crate) fn check_config(
     file: &Path,
     content: &str,
     findings: &mut Vec<CanonicalFinding>,

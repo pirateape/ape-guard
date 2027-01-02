@@ -316,14 +316,19 @@ fn read_file(path: &Path) -> anyhow::Result<Config> {
     Ok(cfg)
 }
 
-/// Load configuration by merging: defaults → file → env → CLI args
-pub fn load(args: &cli::Args) -> anyhow::Result<Config> {
-    let mut cfg = Config::default();
-    let home = std::env::var("HOME")
+/// The user's home folder
+pub fn home() -> Option<PathBuf> {
+    std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .ok()
         .filter(|home| !home.is_empty())
-        .map(PathBuf::from);
+        .map(PathBuf::from)
+}
+
+/// Load configuration by merging: defaults → file → env → CLI args
+pub fn load(args: &cli::Args) -> anyhow::Result<Config> {
+    let mut cfg = Config::default();
+    let home = home();
 
     // 1. Load from config file if specified
     if let Some(config_path) = &args.config {

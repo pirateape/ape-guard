@@ -118,6 +118,18 @@ pub enum Command {
         output_dir: Option<String>,
     },
 
+    /// List and check the AI tools on this computer: the MCP servers, skills and
+    /// settings in your home folder
+    AiTools {
+        /// Print JSON instead of text
+        #[arg(long)]
+        json: bool,
+
+        /// Exit code behavior
+        #[arg(long, default_value = "never")]
+        fail_on: FailOnThreshold,
+    },
+
     /// Regenerate reports from cached scan
     Report {
         /// Target directory

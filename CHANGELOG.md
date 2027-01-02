@@ -6,6 +6,7 @@ All notable changes to ApeGuard are documented here.
 
 ### Added
 
+- `apeguard ai-tools` lists the MCP servers and skills that are set up in your home folder for Claude, Codex, Cursor, Gemini CLI, GitHub Copilot, Kiro, OpenCode, VS Code, Windsurf and Zed, and checks them and the settings like layer 9. It starts nothing and shows no keys. It also reports Codex settings that turn off the sandbox or the questions
 - Layer 9 reads all files in the folder of an AI skill, and reports things such as downloaded code that is run, encoded code, key files that are sent away, locked archives, compiled programs, and text that tells the assistant to keep something from you. **Expect more findings in layer 9 if your project has skills**. MCP configs that are a link are reported as not checked. Findings in a skill are also shown when they are in a test or package folder
 
 ## [2.3.0] — 2027-01-02

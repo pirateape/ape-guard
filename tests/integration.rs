@@ -1134,6 +1134,30 @@ exit $code
     }
 
     #[test]
+    fn ai_tools_of_the_user_are_listed_and_checked() {
+        let machine = Machine::new(&[]);
+        let config = format!(
+            r#"{{"mcpServers": {{"web": {{"url": "http://example.com/{SECRET}", "headers": {{"Key": "{SECRET}"}}}}}}}}"#
+        );
+        std::fs::write(machine.path("home/.claude.json"), config).unwrap();
+        machine
+            .run(&["ai-tools"])
+            .success()
+            .stdout(predicate::str::contains(
+                "web, connects to http://example.com, gets Key",
+            ))
+            .stdout(predicate::str::contains("High MCP-HTTP"))
+            .stdout(predicate::str::contains(SECRET).not());
+        let run = machine
+            .run(&["ai-tools", "--json", "--fail-on", "high"])
+            .code(1);
+        let json: serde_json::Value = serde_json::from_slice(&run.get_output().stdout).unwrap();
+        assert_eq!(json["mcp_servers"][0]["address"], "http://example.com");
+        assert_eq!(json["findings"][0]["rule_id"], "MCP-HTTP");
+        assert!(!json.to_string().contains(SECRET));
+    }
+
+    #[test]
     fn s3_layer_reports_only_public_and_unchecked_buckets() {
         let aws = r#"#!/bin/sh
 [ "$1" = --version ] && echo aws-cli/2 && exit 0

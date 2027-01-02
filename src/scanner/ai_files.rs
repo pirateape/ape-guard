@@ -56,6 +56,12 @@ fn kind_of(file: &Path) -> Option<Kind> {
         | (".github", "copilot", "settings.json" | "settings.local.json") => Kind::Hooks,
         (".github", "hooks", _) if name.ends_with(".json") => Kind::Hooks,
         (_, ".vscode", "settings.json") => Kind::VsCodeSettings,
+        // The user's own settings, also of editors that are based on VS Code
+        (_, _, "settings.json")
+            if in_folder("user") && (in_folder("code") || in_folder("cursor")) =>
+        {
+            Kind::VsCodeSettings
+        }
         (_, ".vscode", "tasks.json") => Kind::VsCodeTasks,
         _ if name.ends_with(".code-workspace") => Kind::VsCodeWorkspace,
         (_, _, "skill.md") => Kind::Skill,
@@ -77,8 +83,38 @@ pub(super) fn is_skill(file: &Path) -> bool {
     kind_of(file) == Some(Kind::Skill)
 }
 
+/// Whether `check` looks at a file with this name
+pub(crate) fn is_known(file: &Path) -> bool {
+    kind_of(file).is_some()
+}
+
+/// Findings for the settings of Codex, which only the user's own folder has
+pub(crate) fn check_codex(
+    file: &Path,
+    content: &str,
+    settings: &Value,
+    findings: &mut Vec<CanonicalFinding>,
+) {
+    let mut report = Report {
+        file,
+        content,
+        findings,
+    };
+    let profiles = settings["profiles"].as_object().into_iter().flatten();
+    for settings in profiles.map(|(_, profile)| profile).chain([settings]) {
+        if settings["sandbox_mode"] == "danger-full-access" {
+            let line = report.line_of("danger-full-access");
+            report.no_approval(Severity::High, line, "Commands run without the sandbox");
+        }
+        if settings["approval_policy"] == "never" {
+            let line = report.line_of("approval_policy");
+            report.no_approval(Severity::Medium, line, "Codex never asks for approval");
+        }
+    }
+}
+
 /// Findings for the settings and instructions of AI assistants below `root`
-pub(super) fn check(root: &Path) -> Result<Vec<CanonicalFinding>, ScannerError> {
+pub(crate) fn check(root: &Path) -> Result<Vec<CanonicalFinding>, ScannerError> {
     let mut findings = Vec::new();
     for file in files_below(root, &|file| kind_of(file).is_some())? {
         let Some(kind) = kind_of(&file) else { continue };
@@ -121,10 +157,10 @@ pub(super) fn check(root: &Path) -> Result<Vec<CanonicalFinding>, ScannerError> 
 }
 
 /// Adds the findings of one file
-pub(super) struct Report<'a> {
-    pub(super) file: &'a Path,
-    pub(super) content: &'a str,
-    pub(super) findings: &'a mut Vec<CanonicalFinding>,
+pub(crate) struct Report<'a> {
+    pub(crate) file: &'a Path,
+    pub(crate) content: &'a str,
+    pub(crate) findings: &'a mut Vec<CanonicalFinding>,
 }
 
 impl Report<'_> {
@@ -153,7 +189,7 @@ impl Report<'_> {
         self.findings.push(finding);
     }
 
-    pub(super) fn not_checked(&mut self, why: &str) {
+    pub(crate) fn not_checked(&mut self, why: &str) {
         self.add(
             "AI-NOT-CHECKED",
             Severity::Low,
@@ -426,7 +462,7 @@ fn front_matter(content: &str) -> Option<&str> {
 }
 
 /// JSON without the comments and trailing commas that VS Code allows
-fn without_comments(text: &str) -> String {
+pub(crate) fn without_comments(text: &str) -> String {
     let mut json = String::with_capacity(text.len());
     let mut chars = text.trim_start_matches('\u{FEFF}').chars().peekable();
     // Where a comma was written, while only space came after it

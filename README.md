@@ -164,6 +164,7 @@ apeguard report
 | Command       | Description                                                                      |
 | ------------- | -------------------------------------------------------------------------------- |
 | `scan`        | Run a full security assessment on a target directory, container, or web endpoint |
+| `ai-tools`    | List and check the AI tools on this computer. See [Your own AI tools](#your-own-ai-tools) |
 | `report`      | Regenerate reports from the last scan of a folder, or without one, of any folder |
 | `compare`     | Show which findings two saved scans don't have in common                         |
 | `init`        | Create a `.apeguard.yaml` configuration file                                     |
@@ -284,6 +285,17 @@ A skill is text that an assistant follows and scripts that it runs, often copied
 | `AI-NOT-CHECKED`              | Low      | Archives, files over 5 MB and links to other places, which ApeGuard doesn't read            |
 
 These rules look for known patterns. A finding is a reason to read that part, not proof of bad intent: many good skills install a tool with `curl … | sh`. And a skill without findings can still be harmful. Each rule is reported once per file, at the first place.
+
+#### Your own AI tools
+
+```bash
+apeguard ai-tools                          # list and check
+apeguard ai-tools --json --fail-on high    # for a script
+```
+
+This looks in your home folder instead of a project. It lists the MCP servers and skills of Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, GitHub Copilot, Kiro, OpenCode, VS Code, Windsurf and Zed, and reports the same problems as layer 9. Nothing is started. Of an MCP server you see the program, the package, the host, and the names of the variables and headers that it gets, but never their values.
+
+Links that you made yourself, for example to share skills between tools, are followed. It doesn't look at settings in your projects (scan those with layer 9), at settings that an administrator made for the whole computer, or at tools that aren't in this list.
 
 ### Hidden findings
 
@@ -571,6 +583,7 @@ src/
 ├── report/
 │   └── mod.rs         # Report generator (markdown, JSON, SARIF, HTML)
 ├── dedup.rs           # Finding deduplication
+├── ai_tools.rs        # The AI tools in the user's home folder (ai-tools command)
 ├── baseline.rs        # Findings of an earlier scan, for --baseline
 ├── filter.rs          # False-positive suppression
 ├── reachability.rs    # Import-graph reachability
