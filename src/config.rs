@@ -44,6 +44,10 @@ pub struct Config {
     #[serde(default)]
     pub filters: FilterConfig,
 
+    /// Licenses that packages must not have (layer 7)
+    #[serde(default)]
+    pub licenses: LicenseConfig,
+
     /// Reachability analysis configuration (Phase 1.4)
     #[serde(default)]
     pub reachability: ReachabilityConfig,
@@ -144,6 +148,35 @@ impl Default for FilterConfig {
             min_confidence: 0,                    // Keep all confidence levels by default
             min_severity: None,                   // No severity floor by default
             accepted: vec![],
+        }
+    }
+}
+
+/// Licenses of packages (layer 7). An unknown field is an error, because a typo in
+/// `denied` would use the built-in list instead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LicenseConfig {
+    /// Licenses to report, in any case. `*` stands for any text.
+    pub denied: Vec<String>,
+}
+
+impl Default for LicenseConfig {
+    /// Licenses that put conditions on your own code, or that forbid some uses
+    fn default() -> Self {
+        let denied = [
+            "AGPL-*",
+            "AGPLv*",
+            "GPL-*",
+            "GPLv*",
+            "GNU General Public License*",
+            "GNU Affero General Public License*",
+            "SSPL-*",
+            "BUSL-*",
+            "CC-BY-NC-*",
+        ];
+        Self {
+            denied: denied.map(String::from).to_vec(),
         }
     }
 }
@@ -289,6 +322,7 @@ impl Default for Config {
             llm: LlmConfig::default(),
             context_drift: ContextDriftConfig::default(),
             filters: FilterConfig::default(),
+            licenses: LicenseConfig::default(),
             reachability: ReachabilityConfig::default(),
             stride: StrideConfig::default(),
             policy: crate::policy::PolicyConfig::default(),
@@ -659,6 +693,9 @@ fn merge(base: &mut Config, overlay: Config) {
     }
     if !overlay.filters.accepted.is_empty() {
         base.filters.accepted = overlay.filters.accepted;
+    }
+    if overlay.licenses != LicenseConfig::default() {
+        base.licenses = overlay.licenses;
     }
     // Deep-merge reachability
     if overlay.reachability.enabled != def_reachability.enabled {

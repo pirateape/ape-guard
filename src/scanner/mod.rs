@@ -426,6 +426,7 @@ pub mod container;
 pub mod context_drift;
 pub mod dast;
 pub mod gitleaks;
+pub mod licenses;
 pub mod mcp_security;
 pub mod osv;
 pub mod semgrep;

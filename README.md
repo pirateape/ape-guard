@@ -220,7 +220,7 @@ Layer  3  SCA            Trivy                   filesystem dependency vulnerabi
 Layer  4  Container      Trivy image             container image vulnerabilities
 Layer  5  DAST           Nuclei                  dynamic web / template scanning
 Layer  6  IaC            Checkov                 Terraform / K8s / CloudFormation misconfig
-Layer  7  SBOM           Syft                    software bill of materials inventory
+Layer  7  SBOM           Syft                    software bill of materials, licenses
 Layer  8  Config drift   ContextDrift (native)   agent-context vs repository drift
 Layer  9  AI assistants  native                  MCP configs, hooks, settings, instructions and skills in the folder
 Layer 10  Terraform IaC  Checkov                 Terraform files only (layer 6 has all IaC)
@@ -245,6 +245,17 @@ Layer 3 reports packages with a vulnerability. Layer 14 reports packages that ar
 The comparison happens on your machine. OSV-Scanner 2 downloads the public list of each package registry that you use and keeps it. The list for npm is more than 200 MB, so the first scan takes longer. Without a network connection the layer fails, because an old list would miss new attacks.
 
 Only packages with an exact version are checked: a `package.json` without a lock file gives no result. A lock file that can't be read, or is a link, is a Low finding (`OSV-NOT-CHECKED`).
+
+### Licenses
+
+Layer 7 reports packages with a license that puts conditions on your own code or forbids some uses (`LICENSE:<package>`, Medium). By default these are AGPL, GPL, SSPL, BUSL and CC-BY-NC, but not LGPL. Make your own list in the config file:
+
+```yaml
+licenses:
+  denied: ["AGPL-*", "SSPL-*"] # replaces the built-in list, [] turns the check off
+```
+
+If a package gives a choice, such as `MIT OR GPL-3.0`, it is fine when one choice is. Use [`filters.accepted`](#known-findings) for a single package. Many lock files, such as `Cargo.lock` and `requirements.txt`, don't have licenses: `LICENSE-UNKNOWN` says how many packages were not checked for that reason. ApeGuard compares names and gives no legal advice.
 
 ### AI assistant files
 
@@ -451,6 +462,8 @@ filters:
   exclude_examples: false
   exclude_paths: [] # your own: parts of a path. These also hide secrets
   accepted: [] # see "Known findings"
+licenses:
+  denied: ["AGPL-*", "GPL-*"] # see "Licenses" for the built-in list
 policy:
   enabled: false # same as --policy
   policy_dir: .apeguard/policies # starts at the folder of this file
@@ -564,6 +577,7 @@ src/
 │   ├── container.rs   # Layer 4: Container image scanning
 │   ├── dast.rs        # Layer 5: DAST (Nuclei)
 │   ├── checkov.rs     # Layer 6: IaC misconfiguration scanning
+│   ├── licenses.rs    # Layer 7: Licenses that packages must not have
 │   ├── syft.rs        # Layer 7: SBOM inventory
 │   ├── context_drift/ # Layer 8: Context drift
 │   ├── mcp_security.rs # Layer 9: MCP security
